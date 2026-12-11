@@ -14,6 +14,13 @@ if [[ -z $identity ]]; then
 fi
 
 ANYPROOF_SIGN=$identity zsh scripts/build.sh
+
+# The app gets its own ticket so it still verifies offline once copied out of the disk image.
+ditto -c -k --keepParent build/AnyProof.app build/AnyProof.zip
+xcrun notarytool submit build/AnyProof.zip --keychain-profile "$profile" --wait
+rm build/AnyProof.zip
+xcrun stapler staple build/AnyProof.app
+
 zsh scripts/make_dmg.sh
 codesign --force --timestamp --sign "$identity" build/AnyProof.dmg
 
