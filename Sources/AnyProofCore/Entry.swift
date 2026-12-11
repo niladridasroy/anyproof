@@ -1,5 +1,6 @@
 import AppKit
 import AnyProofKit
+import Sparkle
 import WaCore
 
 private let refreshSeconds = 0.5
@@ -37,8 +38,10 @@ public func anyproofMain() {
                                           onToneChange: { assistant.applyTone(settings.selectedTone) },
                                           onDictionaryChange: { assistant.rerunCurrentFieldUncached() },
                                           onVariantChange: { assistant.useEnglishVariant() })
+        let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
         let menu = MenuBarController(assistant: assistant, settings: settings, counters: counters,
-                                     onModelChange: applyModel, onSetup: { setup.show(step: $0) })
+                                     onModelChange: applyModel, onSetup: { setup.show(step: $0) },
+                                     onCheckForUpdates: { updater.checkForUpdates(nil) })
         let center = NSWorkspace.shared.notificationCenter
         let activated = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -68,7 +71,7 @@ public func anyproofMain() {
         let hover = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { _ in
             MainActor.assumeIsolated { assistant.hover(at: NSEvent.mouseLocation) }
         }
-        retained = [menu, setup, activated, terminating, timer] + (hover.map { [$0 as AnyObject] } ?? [])
+        retained = [menu, setup, updater, activated, terminating, timer] + (hover.map { [$0 as AnyObject] } ?? [])
         assistant.refresh()
         if !settings.setupCompleted { setup.show() }
     }

@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Builds, signs, notarizes and staples build/AnyProof.dmg for distribution.
+# Builds, signs, notarizes and staples build/AnyProof.dmg, and writes the Sparkle appcast for it.
+# Raise the version in core/Cargo.toml before each release: it names the GitHub release tag.
 # Needs a "Developer ID Application" certificate in the login keychain and notary credentials saved with:
 #   xcrun notarytool store-credentials anyproof --apple-id <Apple ID> --team-id <team ID>
 set -euo pipefail
@@ -28,4 +29,12 @@ xcrun notarytool submit build/AnyProof.dmg --keychain-profile "$profile" --wait
 xcrun stapler staple build/AnyProof.dmg
 xcrun stapler validate build/AnyProof.dmg
 spctl --assess --type open --context context:primary-signature -v build/AnyProof.dmg
-echo "released: build/AnyProof.dmg"
+
+# The appcast is signed with the Sparkle key in the login keychain; the app trusts only that key.
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)
+rm -rf build/updates && mkdir build/updates
+cp build/AnyProof.dmg build/updates/
+.build/artifacts/sparkle/Sparkle/bin/generate_appcast \
+  --download-url-prefix "https://github.com/niladridasroy/anyproof/releases/download/v$version/" build/updates
+echo "ready: build/updates/AnyProof.dmg and build/updates/appcast.xml"
+echo "publish: gh release create v$version build/updates/AnyProof.dmg build/updates/appcast.xml"

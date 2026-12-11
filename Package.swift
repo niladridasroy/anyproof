@@ -13,12 +13,16 @@ let package = Package(
     products: [
         .library(name: "AnyProofCore", type: .dynamic, targets: ["AnyProofCore"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+    ],
     targets: [
         .systemLibrary(name: "wa_coreFFI"),
         .target(name: "WaCore", dependencies: ["wa_coreFFI"], linkerSettings: [.unsafeFlags([waCoreLibrary])]),
         .target(name: "AnyProofKit", dependencies: ["WaCore"]),
-        .target(name: "AnyProofCore", dependencies: ["AnyProofKit"], linkerSettings: [
-            .unsafeFlags(["-Xlinker", "-unexported_symbols_list", "-Xlinker", rustUnexportedList, "-Xlinker", "-dead_strip"]),
+        .target(name: "AnyProofCore", dependencies: ["AnyProofKit", .product(name: "Sparkle", package: "Sparkle")], linkerSettings: [
+            .unsafeFlags(["-Xlinker", "-unexported_symbols_list", "-Xlinker", rustUnexportedList, "-Xlinker", "-dead_strip",
+                          "-Xlinker", "-rpath", "-Xlinker", "@loader_path"]),
         ]),
         .executableTarget(name: "AnyProof"),
         .testTarget(name: "AnyProofKitTests", dependencies: ["AnyProofKit"]),

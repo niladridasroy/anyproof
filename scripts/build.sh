@@ -14,12 +14,15 @@ swift build -c release
 bin=$(swift build -c release --show-bin-path)
 sign=${ANYPROOF_SIGN:--}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)
+# Sparkle compares this to decide what is newer, so it must grow with every release.
+build_number=$(git rev-list --count HEAD)
 
 app=build/AnyProof.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 cp "$bin/AnyProof" "$app/Contents/MacOS/AnyProof"
 cp "$bin/libAnyProofCore.dylib" "$app/Contents/Frameworks/"
+ditto "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 cp Resources/AppIcon.icns Resources/Logo-light.png Resources/Logo-dark.png Resources/Symbol.png Resources/Symbol@2x.png \
   "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -32,9 +35,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build_number</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>SUFeedURL</key><string>https://github.com/niladridasroy/anyproof/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>0Uwvk0xI3SKjpWfgCYS7JQtpb9aTIb0JsfJkJlmPZqo=</string>
+  <key>SUEnableAutomaticChecks</key><true/>
 </dict></plist>
 PLIST
 if [[ $sign == - ]]; then
@@ -43,6 +49,10 @@ else
   # Notarization requires the hardened runtime and a secure timestamp.
   sign_flags=(--options runtime --timestamp)
 fi
+sparkle="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
+for part in "$sparkle"/XPCServices/*.xpc "$sparkle/Autoupdate" "$sparkle/Updater.app" "$app/Contents/Frameworks/Sparkle.framework"; do
+  codesign --force "${sign_flags[@]}" --sign "$sign" "$part"
+done
 codesign --force "${sign_flags[@]}" --sign "$sign" "$app/Contents/Frameworks/libAnyProofCore.dylib"
 codesign --force "${sign_flags[@]}" --sign "$sign" "$app"
 echo "built: $app"
