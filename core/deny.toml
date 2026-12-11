@@ -1,0 +1,26 @@
+# Dependency licence policy: every allowed licence is compatible with distributing AnyProof under GPL-3.0-only.
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "0BSD",
+    "Unicode-3.0",
+    "Unlicense",
+    "CC0-1.0",
+    "GPL-3.0-only",
+    # File-level copyleft: only modified MPL files must be shared. Used by UniFFI and a few small crates.
+    "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "allow"
+# The grammar core stays network-free; model providers make their requests from Swift.
+deny = ["hyper", "reqwest", "ureq", "h2", "tokio", "mio", "socket2", "rustls", "native-tls", "openssl"]

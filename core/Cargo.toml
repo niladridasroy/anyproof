@@ -1,0 +1,42 @@
+[workspace]
+members = ["."]
+
+[package]
+name = "wa_core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+default = ["neural-chunker"]
+neural-chunker = ["harper-core/neural-chunker"]
+
+[dependencies]
+harper-core = { version = "=3.2.0", default-features = false, features = ["thesaurus", "concurrent"] }
+uniffi = "0.33"
+thiserror = "2"
+regex = "1"
+unicode-segmentation = "1"
+serde_json = "1"
+
+[dev-dependencies]
+proptest = "1.12"
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[patch.crates-io]
+harper-core = { path = "../vendor/harper-core-3.2.0" }
+harper-brill = { path = "../vendor/harper-brill-3.2.0" }
+harper-pos-utils = { path = "../vendor/harper-pos-utils-3.2.0" }
