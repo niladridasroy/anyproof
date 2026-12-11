@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/png/primary-light-1024.png" alt="AnyProof" width="360">
+  <img src="brand/png/readme-logo.png" alt="AnyProof" width="400">
 </p>
 
 AnyProof is a free, open-source writing assistant for macOS. It checks your writing as you type in the apps
