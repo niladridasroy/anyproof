@@ -49,6 +49,13 @@ The app is written to `build/AnyProof.app`. It is signed ad hoc unless `ANYPROOF
 identity. macOS ties the Accessibility permission to the signature, so an ad hoc build has to be turned on
 again under Privacy & Security > Accessibility after each rebuild.
 
+For a signed and notarized `build/AnyProof.dmg`, with a Developer ID Application certificate in the keychain
+and notary credentials saved under the profile name `anyproof`:
+
+```bash
+zsh scripts/release.sh
+```
+
 Tests:
 
 ```bash

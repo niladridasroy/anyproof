@@ -37,6 +37,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-codesign --force --timestamp=none --sign "$sign" "$app/Contents/Frameworks/libAnyProofCore.dylib"
-codesign --force --timestamp=none --sign "$sign" "$app"
+if [[ $sign == - ]]; then
+  sign_flags=(--timestamp=none)
+else
+  # Notarization requires the hardened runtime and a secure timestamp.
+  sign_flags=(--options runtime --timestamp)
+fi
+codesign --force "${sign_flags[@]}" --sign "$sign" "$app/Contents/Frameworks/libAnyProofCore.dylib"
+codesign --force "${sign_flags[@]}" --sign "$sign" "$app"
 echo "built: $app"
