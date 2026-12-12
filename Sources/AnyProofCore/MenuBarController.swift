@@ -2,7 +2,7 @@ import AppKit
 import AnyProofKit
 import ServiceManagement
 
-/// The menu-bar item: status, the three controls, start at login, about, issue reports, updates, the counts file and quit.
+/// The menu-bar item: a ready update, status, the three controls, start at login, about, issue reports, updates, the counts file and quit.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -14,11 +14,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let onSetup: (Int) -> Void
     private let onCheckForUpdates: () -> Void
     private let onAbout: () -> Void
+    private let readyUpdate: ReadyUpdateDelegate
     private var iconActive: Bool?
 
     init(assistant: FieldAssistant, settings: AppSettings, counters: OutcomeCounterStore,
          onModelChange: @escaping () -> Void, onSetup: @escaping (Int) -> Void, onCheckForUpdates: @escaping () -> Void,
-         onAbout: @escaping () -> Void) {
+         onAbout: @escaping () -> Void, readyUpdate: ReadyUpdateDelegate) {
         self.assistant = assistant
         self.settings = settings
         self.counters = counters
@@ -26,6 +27,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.onSetup = onSetup
         self.onCheckForUpdates = onCheckForUpdates
         self.onAbout = onAbout
+        self.readyUpdate = readyUpdate
         super.init()
         refreshIcon()
         let menu = NSMenu()
@@ -45,6 +47,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if let version = readyUpdate.readyVersion {
+            addItem(menu, "Relaunch to Update to \(version)", checked: false) { [self] in readyUpdate.relaunchToUpdate() }
+            menu.addItem(.separator())
+        }
         let status = !AXIsProcessTrusted() ? "Accessibility permission needed"
             : assistant.provider == nil || settings.connectionInUse == nil ? "AI unavailable: grammar only"
             : "AI: \(settings.connectionInUse.map(ConnectionProviders.label) ?? "")"

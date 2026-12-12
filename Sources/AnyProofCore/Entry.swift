@@ -33,7 +33,8 @@ public func anyproofMain() {
             assistant.useProvider(ConnectionProviders.make(resolved), toned: { ConnectionProviders.make(resolved, instruction: $0) })
         }
         applyModel()
-        let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        let readyUpdate = ReadyUpdateDelegate()
+        let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: readyUpdate, userDriverDelegate: nil)
         let setup = SetupWindowController(updater: updater.updater, settings: settings, tones: tones, dictionary: dictionary, credentials: KeychainCredentialSource(),
                                           onModelChange: applyModel,
                                           onToneChange: { assistant.applyTone(settings.selectedTone) },
@@ -42,7 +43,8 @@ public func anyproofMain() {
         let about = AboutWindowController(onCheckForUpdates: { updater.checkForUpdates(nil) })
         let menu = MenuBarController(assistant: assistant, settings: settings, counters: counters,
                                      onModelChange: applyModel, onSetup: { setup.show(step: $0) },
-                                     onCheckForUpdates: { updater.checkForUpdates(nil) }, onAbout: { about.show() })
+                                     onCheckForUpdates: { updater.checkForUpdates(nil) }, onAbout: { about.show() },
+                                     readyUpdate: readyUpdate)
         let center = NSWorkspace.shared.notificationCenter
         let activated = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -72,7 +74,7 @@ public func anyproofMain() {
         let hover = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { _ in
             MainActor.assumeIsolated { assistant.hover(at: NSEvent.mouseLocation) }
         }
-        retained = [menu, setup, about, updater, activated, terminating, timer] + (hover.map { [$0 as AnyObject] } ?? [])
+        retained = [menu, setup, about, updater, readyUpdate, activated, terminating, timer] + (hover.map { [$0 as AnyObject] } ?? [])
         assistant.refresh()
         if !settings.setupCompleted { setup.show() }
     }
