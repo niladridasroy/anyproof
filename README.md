@@ -2,6 +2,22 @@
   <img src="brand/png/readme-logo.png" alt="AnyProof" width="400">
 </p>
 
+<p align="center">
+  <a href="https://github.com/niladridasroy/anyproof/releases/latest"><img src="https://img.shields.io/github/v/release/niladridasroy/anyproof?label=release&color=4f46e5" alt="Latest release"></a>
+  <a href="https://github.com/niladridasroy/anyproof/stargazers"><img src="https://img.shields.io/github/stars/niladridasroy/anyproof?style=flat&color=f59e0b&logo=github" alt="GitHub stars"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Apple%20silicon-arm64-black?logo=apple" alt="Apple silicon">
+  <img src="https://img.shields.io/badge/AI-bring%20your%20own-0ea5e9" alt="Bring your own AI">
+  <img src="https://img.shields.io/badge/notarized-Developer%20ID-16a34a?logo=apple" alt="Notarized by Apple">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 license"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/niladridasroy/anyproof/releases/latest/download/AnyProof.dmg"><img src="https://img.shields.io/badge/Download%20for%20Mac-.dmg-111827?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac (.dmg)"></a>
+</p>
+
+<p align="center"><sub>The button starts the download straight away (about 11 MB) · <a href="https://github.com/niladridasroy/anyproof/releases">All releases</a> · <a href="CONTRIBUTING.md">Contribute</a></sub></p>
+
 AnyProof is a free, open-source writing assistant for macOS. It checks your writing as you type in the apps
 you already use, with the AI model you choose: Claude with your own key, any OpenAI-compatible server
 (Ollama, LM Studio, vLLM, RunPod, OpenRouter, OpenAI), or Apple's on-device model.
