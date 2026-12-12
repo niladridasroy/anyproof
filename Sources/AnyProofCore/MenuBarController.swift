@@ -2,7 +2,7 @@ import AppKit
 import AnyProofKit
 import ServiceManagement
 
-/// The menu-bar item: status, the three controls, start at login, about, updates, the counts file and quit.
+/// The menu-bar item: status, the three controls, start at login, about, issue reports, updates, the counts file and quit.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -102,8 +102,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         addItem(menu, "Show outcome counts", checked: false) { [self] in
             NSWorkspace.shared.activateFileViewerSelecting([counters.fileURL])
         }
+        menu.addItem(.separator())
         addItem(menu, "About AnyProof", checked: false) { [self] in onAbout() }
+        addItem(menu, "Report an Issue\u{2026}", checked: false) {
+            if let url = IssueReport.url(title: "", body: IssueReport.generalBody(environment: IssueReport.environment)) { NSWorkspace.shared.open(url) }
+        }
         addItem(menu, "Check for Updates\u{2026}", checked: false) { [self] in onCheckForUpdates() }
+        menu.addItem(.separator())
         addItem(menu, "Quit", checked: false) { NSApp.terminate(nil) }
     }
 

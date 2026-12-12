@@ -2,7 +2,7 @@ import AppKit
 import AnyProofKit
 import WaCore
 
-private let aiChoices: [SuggestionCard.Choice] = [.accept, .dismiss, .noBetter, .changedMeaning]
+private let aiChoices: [SuggestionCard.Choice] = [.accept, .dismiss, .noBetter, .changedMeaning, .reportIssue]
 /// Slack around the underline and card so the mouse can cross the gap between them without closing the card.
 private let hoverMargin: CGFloat = 8
 
@@ -115,13 +115,14 @@ extension FieldAssistant {
 
     private func choices(for suggestion: ShownSuggestion) -> [SuggestionCard.Choice] {
         if suggestion.isAI { return aiChoices }
-        return suggestion.dictionaryWord == nil ? [.accept, .dismiss] : [.accept, .dismiss, .addToDictionary]
+        return suggestion.dictionaryWord == nil ? [.accept, .dismiss, .reportIssue] : [.accept, .dismiss, .addToDictionary, .reportIssue]
     }
 
     private func choose(_ choice: SuggestionCard.Choice, for suggestion: ShownSuggestion) async {
         cardSuggestion = nil
         guard let bundleID else { return }
         if choice == .accept { return await accept(suggestion, bundleID: bundleID) }
+        if choice == .reportIssue { return report(suggestion) }
         if choice == .addToDictionary, let word = suggestion.dictionaryWord {
             try? dictionary.add(word)
             // Cached results still hold the word's flag, so the field is checked again from scratch.
@@ -140,6 +141,21 @@ extension FieldAssistant {
         grammarSuggestions.removeAll { $0.dismissKey == suggestion.dismissKey }
         improvementSuggestions.removeAll { $0.dismissKey == suggestion.dismissKey }
         redraw()
+    }
+
+    /// Opens a prefilled GitHub issue about one suggestion; the suggestion stays where it is.
+    private func report(_ suggestion: ShownSuggestion) {
+        let units = Array((current?.text ?? "").utf16)
+        let sentence = SentenceFixMerger.sentenceRange(containing: suggestion.range.location, in: units)
+        let shown = shownText(for: suggestion)
+        let model = settings.connectionInUse.map { "\($0.name) (\($0.model))" } ?? "none"
+        let source = suggestion.isAI ? "AI \(suggestion.isImprovement ? "improvement" : "rewrite"), model \(model)"
+            : "Grammar check, rule \(suggestion.diagnostic.ruleId ?? "unknown")"
+        let body = IssueReport.suggestionBody(sentence: String(utf16CodeUnits: Array(units[sentence]), count: sentence.count),
+                                              underlined: suggestion.diagnostic.edits.first?.original ?? suggestion.diagnostic.original,
+                                              suggested: shown.text, explanation: shown.detail, source: source,
+                                              app: app?.localizedName ?? bundleID ?? "unknown", environment: IssueReport.environment)
+        if let url = IssueReport.url(title: "Suggestion: \(shown.detail.isEmpty ? "improvement" : shown.detail)", body: body) { NSWorkspace.shared.open(url) }
     }
 
     /// The guarded replacement: every precondition is re-checked right before the paste, which never sends.

@@ -5,7 +5,7 @@ import AppKit
 /// (Dismiss) and, when offered, a ⋯ menu with the remaining choices.
 @MainActor
 public final class SuggestionCard {
-    public enum Choice: CaseIterable { case accept, dismiss, noBetter, changedMeaning, addToDictionary }
+    public enum Choice: CaseIterable { case accept, dismiss, noBetter, changedMeaning, addToDictionary, reportIssue }
 
     public private(set) var isShowing = false
     private let panel: CardPanel
@@ -66,7 +66,7 @@ public final class SuggestionCard {
 
     /// Choices reached through the ⋯ menu rather than their own button.
     public static func isMenuChoice(_ choice: Choice) -> Bool {
-        choice == .noBetter || choice == .changedMeaning || choice == .addToDictionary
+        choice == .noBetter || choice == .changedMeaning || choice == .addToDictionary || choice == .reportIssue
     }
 
     private static func title(_ choice: Choice) -> String {
@@ -76,6 +76,7 @@ public final class SuggestionCard {
         case .noBetter: return "No better"
         case .changedMeaning: return "Changed meaning"
         case .addToDictionary: return "Add to dictionary"
+        case .reportIssue: return "Report issue\u{2026}"
         }
     }
 
@@ -164,7 +165,7 @@ public final class SuggestionCard {
         let view: NSView = switch choice {
         case .accept: label
         case .dismiss: dismissButton
-        case .noBetter, .changedMeaning, .addToDictionary: moreButton
+        case .noBetter, .changedMeaning, .addToDictionary, .reportIssue: moreButton
         }
         let inWindow = view.convert(NSRect(origin: .zero, size: view.bounds.size), to: nil)
         let onScreen = panel.convertToScreen(inWindow)
