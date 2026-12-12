@@ -44,6 +44,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>SUPublicEDKey</key><string>0Uwvk0xI3SKjpWfgCYS7JQtpb9aTIb0JsfJkJlmPZqo=</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>3600</integer>
 </dict></plist>
 PLIST
 if [[ $sign == - ]]; then
