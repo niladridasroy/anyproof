@@ -41,6 +41,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>SUFeedURL</key><string>https://github.com/niladridasroy/anyproof/releases/latest/download/appcast.xml</string>
   <key>SUPublicEDKey</key><string>0Uwvk0xI3SKjpWfgCYS7JQtpb9aTIb0JsfJkJlmPZqo=</string>
   <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAutomaticallyUpdate</key><true/>
 </dict></plist>
 PLIST
 if [[ $sign == - ]]; then

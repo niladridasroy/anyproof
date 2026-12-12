@@ -1,9 +1,12 @@
 import AppKit
 import AnyProofKit
+import Sparkle
 import SwiftUI
 
 struct SetupAccessibilityStep: View {
+    let updater: SPUUpdater
     @State private var trusted = AXIsProcessTrusted()
+    @State private var autoUpdateOff = false
     private let poll = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     private static let settingsURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 
@@ -16,7 +19,11 @@ struct SetupAccessibilityStep: View {
             Button("Open Accessibility settings") {
                 if let url = URL(string: Self.settingsURL) { NSWorkspace.shared.open(url) }
             }
+            Divider()
+            Toggle("Turn off auto update", isOn: $autoUpdateOff)
+                .onChange(of: autoUpdateOff) { updater.automaticallyDownloadsUpdates = !autoUpdateOff }
         }
+        .onAppear { autoUpdateOff = !updater.automaticallyDownloadsUpdates }
         .onReceive(poll) { _ in trusted = AXIsProcessTrusted() }
     }
 }

@@ -33,12 +33,12 @@ public func anyproofMain() {
             assistant.useProvider(ConnectionProviders.make(resolved), toned: { ConnectionProviders.make(resolved, instruction: $0) })
         }
         applyModel()
-        let setup = SetupWindowController(settings: settings, tones: tones, dictionary: dictionary, credentials: KeychainCredentialSource(),
+        let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        let setup = SetupWindowController(updater: updater.updater, settings: settings, tones: tones, dictionary: dictionary, credentials: KeychainCredentialSource(),
                                           onModelChange: applyModel,
                                           onToneChange: { assistant.applyTone(settings.selectedTone) },
                                           onDictionaryChange: { assistant.rerunCurrentFieldUncached() },
                                           onVariantChange: { assistant.useEnglishVariant() })
-        let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
         let menu = MenuBarController(assistant: assistant, settings: settings, counters: counters,
                                      onModelChange: applyModel, onSetup: { setup.show(step: $0) },
                                      onCheckForUpdates: { updater.checkForUpdates(nil) })

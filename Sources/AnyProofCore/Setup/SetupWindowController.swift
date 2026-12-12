@@ -1,5 +1,6 @@
 import AppKit
 import AnyProofKit
+import Sparkle
 import SwiftUI
 
 @MainActor
@@ -32,6 +33,7 @@ final class SetupFlowState: ObservableObject {
 /// The single setup window: shown on first run and from the menu; the app is a regular app only while it is open.
 @MainActor
 final class SetupWindowController: NSObject, NSWindowDelegate {
+    private let updater: SPUUpdater
     private let settings: AppSettings
     private let tones: ToneCatalog
     private let dictionary: PersonalDictionary
@@ -43,9 +45,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     private let flow = SetupFlowState()
     private var window: NSWindow?
 
-    init(settings: AppSettings, tones: ToneCatalog, dictionary: PersonalDictionary, credentials: KeychainCredentialSource,
+    init(updater: SPUUpdater, settings: AppSettings, tones: ToneCatalog, dictionary: PersonalDictionary, credentials: KeychainCredentialSource,
          onModelChange: @escaping () -> Void, onToneChange: @escaping () -> Void, onDictionaryChange: @escaping () -> Void,
          onVariantChange: @escaping () -> Void) {
+        self.updater = updater
         self.onVariantChange = onVariantChange
         self.dictionary = dictionary
         self.onDictionaryChange = onDictionaryChange
@@ -58,7 +61,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
     func show(step: Int = 0) {
         if window == nil {
-            let root = SetupRootView(flow: flow, settings: settings, tones: tones, dictionary: dictionary,
+            let root = SetupRootView(flow: flow, updater: updater, settings: settings, tones: tones, dictionary: dictionary,
                                      onDictionaryChange: onDictionaryChange, onVariantChange: onVariantChange, credentials: credentials,
                                      onModelChange: onModelChange,
                                      onToneChange: onToneChange, onDone: { [weak self] in self?.window?.close() })
@@ -113,6 +116,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
 struct SetupRootView: View {
     @ObservedObject var flow: SetupFlowState
+    let updater: SPUUpdater
     let settings: AppSettings
     let tones: ToneCatalog
     let dictionary: PersonalDictionary
@@ -145,7 +149,7 @@ struct SetupRootView: View {
             Divider()
             Group {
                 switch flow.step {
-                case 0: SetupAccessibilityStep()
+                case 0: SetupAccessibilityStep(updater: updater)
                 case 1: SetupModelStep(settings: settings, credentials: credentials, onModelChange: onModelChange)
                 case SetupFlowState.tonesStep: SetupTonesStep(settings: settings, tones: tones, flow: flow, onToneChange: onToneChange)
                 case SetupFlowState.dictionaryStep: SetupDictionaryStep(settings: settings, dictionary: dictionary, onChange: onDictionaryChange,
