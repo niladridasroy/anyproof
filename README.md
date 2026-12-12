@@ -22,8 +22,6 @@ AnyProof is a free, open-source writing assistant for macOS. It checks your writ
 you already use, with the AI model you choose: Claude with your own key, any OpenAI-compatible server
 (Ollama, LM Studio, vLLM, RunPod, OpenRouter, OpenAI), or Apple's on-device model.
 
-AnyProof is in development and has no release yet.
-
 ## Features
 
 - **Underlines as you type.** Red underlines for mistakes and blue ones for improvements in Slack, mail,
