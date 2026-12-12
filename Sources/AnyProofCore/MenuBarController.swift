@@ -2,7 +2,7 @@ import AppKit
 import AnyProofKit
 import ServiceManagement
 
-/// The menu-bar item: status, the three controls, start at login, updates, the counts file and quit.
+/// The menu-bar item: status, the three controls, start at login, about, updates, the counts file and quit.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -13,16 +13,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let onModelChange: () -> Void
     private let onSetup: (Int) -> Void
     private let onCheckForUpdates: () -> Void
+    private let onAbout: () -> Void
     private var iconActive: Bool?
 
     init(assistant: FieldAssistant, settings: AppSettings, counters: OutcomeCounterStore,
-         onModelChange: @escaping () -> Void, onSetup: @escaping (Int) -> Void, onCheckForUpdates: @escaping () -> Void) {
+         onModelChange: @escaping () -> Void, onSetup: @escaping (Int) -> Void, onCheckForUpdates: @escaping () -> Void,
+         onAbout: @escaping () -> Void) {
         self.assistant = assistant
         self.settings = settings
         self.counters = counters
         self.onModelChange = onModelChange
         self.onSetup = onSetup
         self.onCheckForUpdates = onCheckForUpdates
+        self.onAbout = onAbout
         super.init()
         refreshIcon()
         let menu = NSMenu()
@@ -96,10 +99,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         addItem(menu, "Start at login", checked: SMAppService.mainApp.status == .enabled) {
             if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister() } else { try? SMAppService.mainApp.register() }
         }
-        addItem(menu, "Check for Updates\u{2026}", checked: false) { [self] in onCheckForUpdates() }
         addItem(menu, "Show outcome counts", checked: false) { [self] in
             NSWorkspace.shared.activateFileViewerSelecting([counters.fileURL])
         }
+        addItem(menu, "About AnyProof", checked: false) { [self] in onAbout() }
+        addItem(menu, "Check for Updates\u{2026}", checked: false) { [self] in onCheckForUpdates() }
         addItem(menu, "Quit", checked: false) { NSApp.terminate(nil) }
     }
 

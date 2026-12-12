@@ -36,6 +36,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$build_number</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Niladri Das Roy</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>SUFeedURL</key><string>https://github.com/niladridasroy/anyproof/releases/latest/download/appcast.xml</string>

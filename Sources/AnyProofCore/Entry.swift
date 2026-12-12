@@ -39,9 +39,10 @@ public func anyproofMain() {
                                           onToneChange: { assistant.applyTone(settings.selectedTone) },
                                           onDictionaryChange: { assistant.rerunCurrentFieldUncached() },
                                           onVariantChange: { assistant.useEnglishVariant() })
+        let about = AboutWindowController(onCheckForUpdates: { updater.checkForUpdates(nil) })
         let menu = MenuBarController(assistant: assistant, settings: settings, counters: counters,
                                      onModelChange: applyModel, onSetup: { setup.show(step: $0) },
-                                     onCheckForUpdates: { updater.checkForUpdates(nil) })
+                                     onCheckForUpdates: { updater.checkForUpdates(nil) }, onAbout: { about.show() })
         let center = NSWorkspace.shared.notificationCenter
         let activated = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -71,7 +72,7 @@ public func anyproofMain() {
         let hover = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { _ in
             MainActor.assumeIsolated { assistant.hover(at: NSEvent.mouseLocation) }
         }
-        retained = [menu, setup, updater, activated, terminating, timer] + (hover.map { [$0 as AnyObject] } ?? [])
+        retained = [menu, setup, about, updater, activated, terminating, timer] + (hover.map { [$0 as AnyObject] } ?? [])
         assistant.refresh()
         if !settings.setupCompleted { setup.show() }
     }
