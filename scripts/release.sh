@@ -8,6 +8,11 @@ root=${0:A:h:h}
 cd "$root"
 
 profile=${ANYPROOF_NOTARY_PROFILE:-anyproof}
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)
+if gh release view "v$version" --repo niladridasroy/anyproof >/dev/null 2>&1; then
+  echo "v$version is already released. Raise the version in core/Cargo.toml first." >&2
+  exit 1
+fi
 identity=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
 if [[ -z $identity ]]; then
   echo "No Developer ID Application certificate in the keychain." >&2
@@ -31,7 +36,6 @@ xcrun stapler validate build/AnyProof.dmg
 spctl --assess --type open --context context:primary-signature -v build/AnyProof.dmg
 
 # The appcast is signed with the Sparkle key in the login keychain; the app trusts only that key.
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)
 rm -rf build/updates && mkdir build/updates
 cp build/AnyProof.dmg build/updates/
 .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
