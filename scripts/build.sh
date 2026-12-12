@@ -14,8 +14,9 @@ swift build -c release
 bin=$(swift build -c release --show-bin-path)
 sign=${ANYPROOF_SIGN:--}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)
-# Sparkle compares this to decide what is newer, so it must grow with every release.
-build_number=$(git rev-list --count HEAD)
+# Sparkle compares this number, so it is derived from the version: 0.1.2 is 1002, 1.4.10 is 1004010.
+IFS=. read -r major minor patch <<< "$version"
+build_number=$(( major * 1000000 + minor * 1000 + patch ))
 
 app=build/AnyProof.app
 rm -rf "$app"
