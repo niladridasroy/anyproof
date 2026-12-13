@@ -6,6 +6,10 @@ import WaCore
 public enum SentenceFixMerger {
     private static let terminators: Set<UInt16> = [46, 33, 63]
     private static let lineBreaks: Set<UInt16> = [10, 13]
+    private static let spellingKinds: Set<String> = ["Spelling", "Typo"]
+
+    /// A misspelling, or a sentence fix made only of misspellings: certain enough to show before the AI answers.
+    public static func isSpelling(_ diagnostic: Diagnostic) -> Bool { spellingKinds.contains(diagnostic.kind) }
 
     public static func merge(_ diagnostics: [Diagnostic], in text: String) -> [Diagnostic] {
         let units = Array(text.utf16)
@@ -25,6 +29,7 @@ public enum SentenceFixMerger {
         var cursor = sentence.lowerBound
         var unmerged: [Diagnostic] = []
         var merged = 0
+        var allSpelling = true
         for diagnostic in group.sorted(by: { $0.utf16Start < $1.utf16Start }) {
             guard let edit = diagnostic.edits.first, Int(edit.utf16Start) >= cursor, Int(edit.utf16End) <= sentence.upperBound else {
                 unmerged.append(diagnostic)
@@ -33,12 +38,13 @@ public enum SentenceFixMerger {
             corrected += text.substring(with: NSRange(location: cursor, length: Int(edit.utf16Start) - cursor)) + edit.replacement
             cursor = Int(edit.utf16End)
             merged += 1
+            allSpelling = allSpelling && isSpelling(diagnostic)
         }
         guard merged > 1 || group.contains(where: isSpacingFix) else { return group }
         corrected += text.substring(with: NSRange(location: cursor, length: sentence.upperBound - cursor))
         let original = text.substring(with: NSRange(location: sentence.lowerBound, length: sentence.count))
         let start = UInt32(sentence.lowerBound), end = UInt32(sentence.upperBound)
-        let whole = Diagnostic(utf16Start: start, utf16End: end, original: original, kind: "Grammar", message: merged == 1 ? group[0].message : "\(merged) fixes",
+        let whole = Diagnostic(utf16Start: start, utf16End: end, original: original, kind: allSpelling ? "Spelling" : "Grammar", message: merged == 1 ? group[0].message : "\(merged) fixes",
                                edits: [TextEdit(utf16Start: start, utf16End: end, original: original, replacement: corrected)],
                                ruleId: "harper.merged")
         return [whole] + unmerged
