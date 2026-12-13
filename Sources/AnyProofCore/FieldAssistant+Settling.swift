@@ -133,7 +133,7 @@ extension FieldAssistant {
         let line = "app=\(bundleID ?? "none") role=\(snapshot.identity.role) value_len=\(snapshot.utf16Length) lines=\(lines) "
             + "grammar=\(grammarSuggestions.count) ai=\(aiSuggestions.count) shown=\(shown.count) placed=\(placed.count) "
             + "gate=\(gate?.rawValue ?? "pass") unplaced_reason=\(reasons) first_rect=\(box(placed.first?.rects.first)) "
-            + "field=\(box(AX.frame(snapshot.identity.element)))\n"
+            + "field=\(box(AX.frame(snapshot.identity.element))) visible=\(box(AX.visibleFrame(snapshot.identity.element)))\n"
         guard line != lastDrawRecord else { return }
         lastDrawRecord = line
         try? line.write(to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("last-draw.txt"),

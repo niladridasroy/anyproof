@@ -60,12 +60,15 @@ public enum AX {
     }
 
     /// The part of an element actually on screen: a text view can be taller than the scroll area and window around it.
+    /// A container that does not overlap the element at all is ignored: browsers can report such a scroll area.
     public static func visibleFrame(_ element: AXUIElement) -> CGRect? {
-        guard var visible = frame(element) else { return nil }
+        guard var visible = frame(element), !visible.isEmpty else { return nil }
         for container in [ancestor(of: element, role: kAXScrollAreaRole), AX.element(element, kAXWindowAttribute)] {
-            if let container, let bounds = frame(container) { visible = visible.intersection(bounds) }
+            guard let container, let bounds = frame(container) else { continue }
+            let inside = visible.intersection(bounds)
+            if !inside.isNull, !inside.isEmpty { visible = inside }
         }
-        return visible.isNull || visible.isEmpty ? nil : visible
+        return visible
     }
 
     public static func ancestor(of element: AXUIElement, role wanted: String, maxDepth: Int = 30) -> AXUIElement? {

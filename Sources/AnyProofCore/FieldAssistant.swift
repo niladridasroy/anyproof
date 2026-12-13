@@ -371,12 +371,14 @@ final class FieldAssistant {
         let visible = AX.visibleFrame(current.identity.element)
         func place(_ suggestions: [ShownSuggestion]) -> [(suggestion: ShownSuggestion, rects: [CGRect])] {
             suggestions.compactMap { suggestion in
-                guard let visible, let rects = placedRects(suggestion.range, in: current) else { return nil }
+                guard let rects = placedRects(suggestion.range, in: current) else { return nil }
                 // A line scrolled half out of the box still counts; anything less is not underlined.
-                let shown = rects.compactMap { rect -> CGRect? in
-                    let inside = rect.intersection(visible)
-                    return inside.isNull || inside.height < rect.height / 2 ? nil : inside
-                }
+                let shown = visible.map { visible in
+                    rects.compactMap { rect -> CGRect? in
+                        let inside = rect.intersection(visible)
+                        return inside.isNull || inside.height < rect.height / 2 ? nil : inside
+                    }
+                } ?? rects
                 return shown.isEmpty ? nil : (suggestion: suggestion, rects: shown)
             }
         }
