@@ -26,6 +26,12 @@ final class AcceptedSentenceFilterTests: XCTestCase {
                                                              accepted: accepted).isEmpty)
     }
 
+    func testARewriteThatSplitsIntoSentencesCoversEachOne() {
+        let split: Set<String> = ["I went home. We ate pizza."]
+        XCTAssertTrue(AcceptedSentenceFilter.withoutAccepted([rewrite(of: "I went home."), rewrite(of: "We ate pizza.")],
+                                                             accepted: split).isEmpty)
+    }
+
     func testOtherSentencesAreKept() {
         let kept = AcceptedSentenceFilter.withoutAccepted([rewrite(of: "The main concern seems to be obstruction."),
                                                            rewrite(of: "Its a nice day.")], accepted: accepted)

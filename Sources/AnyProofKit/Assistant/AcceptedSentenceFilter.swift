@@ -6,6 +6,10 @@ import WaCore
 public enum AcceptedSentenceFilter {
     public static func withoutAccepted(_ diagnostics: [Diagnostic], accepted: Set<String>) -> [Diagnostic] {
         guard !accepted.isEmpty else { return diagnostics }
-        return diagnostics.filter { !accepted.contains($0.original.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        // Containment, not equality: a rewrite that fixes casing ("i went home. we ate pizza") can split into sentences.
+        return diagnostics.filter { diagnostic in
+            let sentence = diagnostic.original.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !accepted.contains { $0.contains(sentence) }
+        }
     }
 }
