@@ -153,7 +153,7 @@ public struct ReplaceExecutor {
         return Self.unconfirmed(expected: expected, observed: observed)
     }
 
-    static func unconfirmed(expected: [UInt16], observed: [UInt16]) -> ReplaceOutcome {
+    public static func unconfirmed(expected: [UInt16], observed: [UInt16]) -> ReplaceOutcome {
         let prefix = zip(expected, observed).prefix { $0 == $1 }.count
         let suffix = zip(expected.reversed(), observed.reversed()).prefix { $0 == $1 }.count
         return .unconfirmed(commonPrefix: prefix, commonSuffix: suffix, lengthDelta: observed.count - expected.count)

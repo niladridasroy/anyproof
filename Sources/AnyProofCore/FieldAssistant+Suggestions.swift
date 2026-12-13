@@ -207,8 +207,17 @@ extension FieldAssistant {
         let found = selectedText.isEmpty ? NSNotFound
             : value.range(of: selectedText, range: NSRange(location: window.location, length: searchEnd - window.location)).location
         let drift = found == NSNotFound ? "none" : String(found - request.range.location)
+        let end = request.range.location + request.range.length
+        let endsAtLineBreak = end >= value.length || [10, 13].contains(value.character(at: end))
+        var result = "unread"
+        if case .success(let fresh) = reader.read(element, bundleID: bundleID),
+           case .unconfirmed(let prefix, let suffix, let delta) = ReplaceExecutor.unconfirmed(
+               expected: Array(request.expectedResult.utf16), observed: Array(fresh.text.utf16)) {
+            result = "\(prefix)/\(suffix)/\(delta)"
+        }
         let line = "outcome=\(code) app=\(bundleID) loc=\(request.range.location) len=\(request.range.length) "
-            + "sel_loc=\(selected?.location ?? -1) sel_len=\(selected?.length ?? -1) selected_text_drift=\(drift) value_len=\(value.length)\n"
+            + "sel_loc=\(selected?.location ?? -1) sel_len=\(selected?.length ?? -1) selected_text_drift=\(drift) value_len=\(value.length) "
+            + "ends_at_line_break=\(endsAtLineBreak) prefix/suffix/delta=\(result)\n"
         try? line.write(to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("last-accept-failure.txt"),
                         atomically: true, encoding: .utf8)
     }
