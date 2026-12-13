@@ -12,7 +12,7 @@ extension FieldAssistant {
         improveAnsweredRevision = Int(result.revision)
         if case .completed = result.outcome,
            let diagnostics = eligible(CheckResult(revision: result.revision, diagnostics: result.diagnostics, rejectedSpans: 0, rejectedEdits: 0)) {
-            improvementSuggestions = settledRewrites(sentenceCased(dictionary.keepingDictionaryWords(TokenLikeWordFilter.withoutTokens(diagnostics))), improve: true)
+            improvementSuggestions = settledRewrites(sentenceCased(dictionary.keepingDictionaryWords(TokenLikeWordFilter.withoutTokens(withoutAccepted(diagnostics)))), improve: true)
                 .map { ShownSuggestion(diagnostic: $0, isAI: true, isImprovement: true) }.filter { !dismissed.contains($0.dismissKey) }
         }
         redraw()

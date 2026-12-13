@@ -188,6 +188,7 @@ extension FieldAssistant {
         if case .confirmed = outcome {
             observeWatches(request.expectedResult, element: element, byAssistant: true)
             if suggestion.isAI {
+                rememberAccepted(edit.replacement, in: element)
                 watches.append((AcceptedSentenceWatch(text: request.expectedResult, start: range.location,
                                                       length: (edit.replacement as NSString).length, verifiedAt: Clock.now()),
                                 element, bundleID, suggestion.isImprovement))

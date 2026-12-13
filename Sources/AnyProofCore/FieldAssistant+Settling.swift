@@ -18,6 +18,20 @@ extension FieldAssistant {
         if resultCache.count > cachedFieldsKept { resultCache.removeFirst() }
     }
 
+    func rememberAccepted(_ sentence: String, in element: AXUIElement) {
+        var sentences = acceptedSentences.first { CFEqual($0.element, element) }?.sentences ?? []
+        sentences.insert(sentence.trimmingCharacters(in: .whitespacesAndNewlines))
+        acceptedSentences.removeAll { CFEqual($0.element, element) }
+        acceptedSentences.append((element, sentences))
+        if acceptedSentences.count > cachedFieldsKept { acceptedSentences.removeFirst() }
+    }
+
+    func withoutAccepted(_ diagnostics: [Diagnostic]) -> [Diagnostic] {
+        guard let element = current?.identity.element,
+              let sentences = acceptedSentences.first(where: { CFEqual($0.element, element) })?.sentences else { return diagnostics }
+        return AcceptedSentenceFilter.withoutAccepted(diagnostics, accepted: sentences)
+    }
+
     func carried(_ suggestions: [ShownSuggestion], from old: String, to new: String) -> [ShownSuggestion] {
         guard let first = suggestions.first else { return [] }
         return TextChangeShift.shift(suggestions.map(\.diagnostic), from: old, to: new)
