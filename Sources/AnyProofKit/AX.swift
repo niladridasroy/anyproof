@@ -59,6 +59,15 @@ public enum AX {
         return AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &copy)!)
     }
 
+    /// The part of an element actually on screen: a text view can be taller than the scroll area and window around it.
+    public static func visibleFrame(_ element: AXUIElement) -> CGRect? {
+        guard var visible = frame(element) else { return nil }
+        for container in [ancestor(of: element, role: kAXScrollAreaRole), AX.element(element, kAXWindowAttribute)] {
+            if let container, let bounds = frame(container) { visible = visible.intersection(bounds) }
+        }
+        return visible.isNull || visible.isEmpty ? nil : visible
+    }
+
     public static func ancestor(of element: AXUIElement, role wanted: String, maxDepth: Int = 30) -> AXUIElement? {
         var current: AXUIElement? = element
         for _ in 0..<maxDepth {
