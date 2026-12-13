@@ -90,10 +90,10 @@ final class SentenceStartCasingTests: XCTestCase {
 }
 
 final class SentenceFixMergerTests: XCTestCase {
-    func fix(_ text: String, _ original: String, _ replacement: String) -> Diagnostic {
+    func fix(_ text: String, _ original: String, _ replacement: String, kind: String = "Grammar") -> Diagnostic {
         let start = UInt32((text as NSString).range(of: original).location)
         let end = start + UInt32((original as NSString).length)
-        return Diagnostic(utf16Start: start, utf16End: end, original: original, kind: "Grammar", message: "m",
+        return Diagnostic(utf16Start: start, utf16End: end, original: original, kind: kind, message: "m",
                           edits: [TextEdit(utf16Start: start, utf16End: end, original: original, replacement: replacement)], ruleId: "harper.x")
     }
 
@@ -103,6 +103,15 @@ final class SentenceFixMergerTests: XCTestCase {
         XCTAssertEqual(merged.count, 1)
         XCTAssertEqual(merged[0].original, "Their going to call you tomorrow, but they doesn't know you're number yet.")
         XCTAssertEqual(merged[0].edits.first?.replacement, "They're going to call you tomorrow, but they don't know your number yet.")
+    }
+
+    func testASentenceOfOnlyMisspellingsStaysASpellingFix() {
+        let text = "I recieved the pakage. Its here, they was late."
+        let spelling = SentenceFixMerger.merge([fix(text, "recieved", "received", kind: "Spelling"),
+                                                fix(text, "pakage", "package", kind: "Typo")], in: text)
+        XCTAssertTrue(SentenceFixMerger.isSpelling(spelling[0]))
+        let mixed = SentenceFixMerger.merge([fix(text, "Its", "It's", kind: "Spelling"), fix(text, "was", "were")], in: text)
+        XCTAssertFalse(SentenceFixMerger.isSpelling(mixed[0]))
     }
 
     func testFixesInDifferentSentencesStaySeparate() {
