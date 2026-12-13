@@ -50,7 +50,7 @@ public struct ReplaceHooks {
 }
 
 /// Writes one replacement through one path, with every precondition re-checked immediately before the write,
-/// and confirms it by re-reading the field. There is no retry and no fallback from one path to the other.
+/// and confirms it by re-reading the field. The write is never retried and never falls back to the other path.
 @MainActor
 public struct ReplaceExecutor {
     public let preconditions: ReplacePreconditions
@@ -67,12 +67,8 @@ public struct ReplaceExecutor {
         -> (ReplaceOutcome, ClipboardOutcome) {
         if let failure = preconditions.check(request) { return (.aborted(failure.rawValue), .untouched) }
         let element = request.snapshot.identity.element
-        if let failure = await select(request.range, in: element) { return (.writeFailed(failure), .untouched) }
-        // Selection offsets can drift from value offsets (Slack: +2 after an emoji), so the selected text itself must match.
-        // An empty selection may report no selected text at all; that matches an empty expected string.
-        guard (AX.string(element, kAXSelectedTextAttribute) ?? "") == request.expected else {
-            return (.writeFailed("select_text_mismatch"), .untouched)
-        }
+        let (selection, failure) = await selectExpected(request)
+        guard let selection else { return (.writeFailed(failure), .untouched) }
         switch path {
         case .ax:
             if let failure = preconditions.check(request) { return (.aborted(failure.rawValue), .untouched) }
@@ -80,23 +76,23 @@ public struct ReplaceExecutor {
             guard error == .success else { return (.writeFailed("ax_set_text_\(error.rawValue)"), .untouched) }
             return (await confirm(request), .untouched)
         case .paste:
-            return await paste(request, hooks: hooks)
+            return await paste(request, selection: selection, hooks: hooks)
         }
     }
 
-    private func paste(_ request: ReplaceRequest, hooks: ReplaceHooks) async -> (ReplaceOutcome, ClipboardOutcome) {
+    private func paste(_ request: ReplaceRequest, selection: CFRange, hooks: ReplaceHooks) async -> (ReplaceOutcome, ClipboardOutcome) {
         // An empty clipboard pastes nothing, so a removal deletes the verified selection instead.
         if request.replacement.isEmpty {
             // With nothing selected, Delete would remove the character before the cursor.
             guard request.range.length > 0 else { return (.writeFailed("empty_edit"), .untouched) }
-            if let failure = preconditions.check(request)?.rawValue ?? selectionMismatch(request) { return (.aborted(failure), .untouched) }
+            if let failure = preconditions.check(request)?.rawValue ?? selectionMismatch(request, selection: selection) { return (.aborted(failure), .untouched) }
             do { try await keys.key(51) } catch { return (.aborted("delete_key_refused"), .untouched) }
             return (await confirm(request), .untouched)
         }
         let saved = PasteboardGuard.capture(pasteboard)
         let ours = PasteboardGuard.writeReplacement(request.replacement, to: pasteboard)
         await hooks.afterClipboardWrite()
-        if let failure = preconditions.check(request)?.rawValue ?? selectionMismatch(request) {
+        if let failure = preconditions.check(request)?.rawValue ?? selectionMismatch(request, selection: selection) {
             return (.aborted(failure), restore(saved, ifStill: ours))
         }
         await hooks.beforePaste()
@@ -118,6 +114,44 @@ public struct ReplaceExecutor {
         return PasteboardGuard.capture(pasteboard) == saved ? .restoredIdentical : .restoredDifferent
     }
 
+    /// Selects the expected text and returns the selection range used, or the failure code.
+    /// Selection offsets can drift from value offsets (Slack: +2 after an emoji; the Claude app: 1 after a paragraph
+    /// break), so the selected text itself must match. When it does not, a spot a character or two either side is
+    /// tried, and taken only if the text around it matches too, so a repeated word nearby is never picked instead.
+    /// An empty selection may report no selected text at all; that matches an empty expected string.
+    private func selectExpected(_ request: ReplaceRequest) async -> (selection: CFRange?, failure: String) {
+        let element = request.snapshot.identity.element
+        let value = request.snapshot.text as NSString
+        for shift in Self.selectionShifts {
+            if shift != 0 {
+                guard let window = Self.contextWindow(around: request.range, shift: shift, valueLength: value.length),
+                      await select(window.selection, in: element) == nil,
+                      AX.string(element, kAXSelectedTextAttribute) == value.substring(with: window.value) else { continue }
+            }
+            let selection = CFRange(location: request.range.location + shift, length: request.range.length)
+            if let failure = await select(selection, in: element) {
+                if shift == 0 { return (nil, failure) }
+                continue
+            }
+            if (AX.string(element, kAXSelectedTextAttribute) ?? "") == request.expected { return (selection, "") }
+        }
+        return (nil, "select_text_mismatch")
+    }
+
+    private static let selectionShifts = [0, -1, 1, -2, 2]
+    private static let shiftContextLength = 3
+
+    /// The expected range widened by a few characters each side, in the value and in the shifted selection; nil
+    /// when the shift runs off the start of the field.
+    nonisolated static func contextWindow(around range: CFRange, shift: Int, valueLength: Int) -> (selection: CFRange, value: NSRange)? {
+        let before = min(shiftContextLength, range.location)
+        let after = min(shiftContextLength, max(0, valueLength - range.location - range.length))
+        let start = range.location - before
+        guard start + shift >= 0 else { return nil }
+        let length = before + range.length + after
+        return (CFRange(location: start + shift, length: length), NSRange(location: start, length: length))
+    }
+
     /// Chromium applies AX selection changes asynchronously, so the read-back is polled briefly.
     private func select(_ range: CFRange, in element: AXUIElement) async -> String? {
         let error = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, AX.rangeValue(range))
@@ -129,10 +163,10 @@ public struct ReplaceExecutor {
         return "select_not_applied"
     }
 
-    private func selectionMismatch(_ request: ReplaceRequest) -> String? {
+    private func selectionMismatch(_ request: ReplaceRequest, selection: CFRange) -> String? {
         let element = request.snapshot.identity.element
         guard let applied = AX.selectedRange(element),
-              applied.location == request.range.location, applied.length == request.range.length,
+              applied.location == selection.location, applied.length == selection.length,
               (AX.string(element, kAXSelectedTextAttribute) ?? "") == request.expected else { return "pre_selection_moved" }
         return nil
     }
