@@ -358,9 +358,10 @@ final class FieldAssistant {
         placedSuggestions = []
         guard let current, !(grammarSuggestions.isEmpty && aiSuggestions.isEmpty && improvementSuggestions.isEmpty) else { return overlay.hide() }
         // One step per sentence: grammar waits for the AI, and a sentence the AI rewrites shows only the rewrite.
+        // A lone misspelling is certain enough to show at once.
         let released = grammarReleasedRevision == current.revision
         let grammar = grammarSuggestions.filter { fix in
-            released || heldRange.map { fix.range.location >= $0.upperBound || fix.range.location + fix.range.length <= $0.lowerBound } ?? false
+            released || fix.diagnostic.kind == "Spelling" || heldRange.map { fix.range.location >= $0.upperBound || fix.range.location + fix.range.length <= $0.lowerBound } ?? false
         }.filter { fix in
             !aiSuggestions.contains { $0.range.location < fix.range.location + fix.range.length && fix.range.location < $0.range.location + $0.range.length }
         }
