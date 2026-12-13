@@ -91,10 +91,7 @@ extension FieldAssistant {
     /// suggestion is underlined, a blue one if only improvements are, a green one if nothing is.
     func updateIndicator() {
         guard let current, NSWorkspace.shared.frontmostApplication?.processIdentifier == current.identity.pid,
-              let field = AX.frame(current.identity.element) else { return indicator.hide() }
-        // A text view can be taller than its window; the corner that matters is the visible one.
-        let visible = AX.element(current.identity.element, kAXWindowAttribute).flatMap(AX.frame).map { field.intersection($0) } ?? field
-        guard !visible.isNull, !visible.isEmpty else { return indicator.hide() }
+              let visible = AX.visibleFrame(current.identity.element) else { return indicator.hide() }
         let state: WorkingIndicator.State = grammarReleasedRevision != current.revision ? .working
             : placedSuggestions.contains { !$0.suggestion.isImprovement } ? .suggestions
             : placedSuggestions.isEmpty ? .clean : .improvements
@@ -136,7 +133,7 @@ extension FieldAssistant {
         let line = "app=\(bundleID ?? "none") role=\(snapshot.identity.role) value_len=\(snapshot.utf16Length) lines=\(lines) "
             + "grammar=\(grammarSuggestions.count) ai=\(aiSuggestions.count) shown=\(shown.count) placed=\(placed.count) "
             + "gate=\(gate?.rawValue ?? "pass") unplaced_reason=\(reasons) first_rect=\(box(placed.first?.rects.first)) "
-            + "field=\(box(AX.frame(snapshot.identity.element)))\n"
+            + "field=\(box(AX.frame(snapshot.identity.element))) visible=\(box(AX.visibleFrame(snapshot.identity.element)))\n"
         guard line != lastDrawRecord else { return }
         lastDrawRecord = line
         try? line.write(to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("last-draw.txt"),

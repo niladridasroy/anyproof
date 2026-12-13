@@ -369,8 +369,19 @@ final class FieldAssistant {
         let shownBlue = redAnsweredRevision == current.revision ? ImprovementFilter.visible(improvementSuggestions.map(\.diagnostic),
                                                               red: (aiSuggestions + grammarSuggestions).map(\.diagnostic), in: current.text) : []
         let blue = improvementSuggestions.filter { shownBlue.contains($0.diagnostic) }
+        let visible = AX.visibleFrame(current.identity.element)
         func place(_ suggestions: [ShownSuggestion]) -> [(suggestion: ShownSuggestion, rects: [CGRect])] {
-            suggestions.compactMap { suggestion in placedRects(suggestion.range, in: current).map { (suggestion: suggestion, rects: $0) } }
+            suggestions.compactMap { suggestion in
+                guard let rects = placedRects(suggestion.range, in: current) else { return nil }
+                // A line scrolled half out of the box still counts; anything less is not underlined.
+                let shown = visible.map { visible in
+                    rects.compactMap { rect -> CGRect? in
+                        let inside = rect.intersection(visible)
+                        return inside.isNull || inside.height < rect.height / 2 ? nil : inside
+                    }
+                } ?? rects
+                return shown.isEmpty ? nil : (suggestion: suggestion, rects: shown)
+            }
         }
         let placedRed = place(aiSuggestions + grammar), placedBlue = place(blue)
         let placed = placedRed + placedBlue
