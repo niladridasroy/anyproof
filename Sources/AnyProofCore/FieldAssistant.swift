@@ -2,10 +2,10 @@ import AppKit
 import AnyProofKit
 import WaCore
 
-private let messagingIdleMs: UInt32 = 2_500
-private let typingDebounceMs: UInt32 = 400
+private let messagingIdleMs: UInt32 = 1_000
+private let typingDebounceMs: UInt32 = 500
 private let analysedSnapshotsKept = 50
-/// Longest wait for the AI before grammar fixes show on their own (covers the 2.5 s messaging idle plus generation).
+/// Longest wait for the AI before grammar fixes show on their own (covers the 1 s messaging idle plus generation).
 private let grammarWaitSeconds = 4.0
 private let textRoles: Set<String> = ["AXTextArea", "AXTextField", "AXComboBox"]
 
