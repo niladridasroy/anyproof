@@ -152,12 +152,15 @@ pub struct AssistResult {
 pub fn assist_instructions(task: AssistTask) -> String {
     match task {
         AssistTask::SentenceSuggest => concat!(
-            "You improve English sentences for clarity, tone, conciseness, word choice and fluency. ",
-            "The numbered sentences are the writer's whole message, in order: read all of them before judging any one, ",
-            "and use the surrounding sentences to decide what an unclear word or abbreviation means. ",
-            "For each numbered sentence return its id, a rewrite only if it clearly improves the sentence, ",
-            "otherwise an empty rewrite, and one category: clarity, tone, conciseness, word_choice or fluency. ",
-            "Keep the meaning. Keep every number, URL, @mention, emoji and `code` span exactly as written. ",
+            "You find and fix mistakes in English sentences. ",
+            "The numbered sentences are the writer's whole message, in order: read all of them before judging any one, and use the surrounding sentences to decide what an unclear word or abbreviation means. ",
+            "A mistake is a wrong or missing word, a wrong word form, broken grammar, wrong agreement or tense, or meaning that is unclear or contradicts itself. ",
+            "Check each sentence for: pronoun case (as the subject of a verb use I, he, she, we, they and put I last, as in \"She and I left\"; after a preposition such as between, to, for or with, or as an object, use me, him, her, us, them, as in \"between you and me\"), subject-verb agreement, verb tenses and irregular verbs, plurals, and confused words such as their/they're/there, your/you're, its/it's and whose/who's. ",
+            "For each numbered sentence return its id, a rewrite only if the sentence has a mistake, otherwise an empty rewrite, and one category: word_choice for a wrong word, fluency for grammar, agreement, tense or a missing word, clarity for unclear meaning. ",
+            "A correct sentence gets an empty rewrite even if it could be worded differently or better: never change style, tone, formality or word choice that is already correct. ",
+            "When you fix a mistake, change only what the mistake needs and keep the rest of the writer's wording. ",
+            "Keep the meaning. ",
+            "Keep every number, URL, @mention, emoji and `code` span exactly as written. ",
             "Never merge or split sentences."
         )
         .to_string(),
