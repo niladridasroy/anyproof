@@ -3,7 +3,7 @@ import AnyProofKit
 import WaCore
 
 private let messagingIdleMs: UInt32 = 2_500
-private let typingDebounceMs: UInt32 = 400
+private let typingDebounceMs: UInt32 = 500
 private let analysedSnapshotsKept = 50
 /// Longest wait for the AI before grammar fixes show on their own (covers the 2.5 s messaging idle plus generation).
 private let grammarWaitSeconds = 4.0
