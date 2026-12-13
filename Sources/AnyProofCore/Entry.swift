@@ -18,6 +18,7 @@ public func anyproofMain() {
             .appendingPathComponent("AnyProof")
         let counters = OutcomeCounterStore(fileURL: dataFolder.appendingPathComponent("outcome-counts.json"))
         let settings = AppSettings()
+        settings.applyStartAtLoginDefault()
         let tones = ToneCatalog(fileURL: dataFolder.appendingPathComponent("tones.json"))
         let dictionary = PersonalDictionary(fileURL: dataFolder.appendingPathComponent("dictionary.txt"))
         let assistant = FieldAssistant(settings: settings, counters: counters, provider: nil, tones: tones, dictionary: dictionary)

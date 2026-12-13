@@ -1,5 +1,6 @@
 import ApplicationServices
 import Foundation
+import ServiceManagement
 import AnyProofKit
 import WaCore
 
@@ -15,6 +16,7 @@ final class AppSettings {
 
     private static let setupCompletedKey = "setupCompleted"
     private static let englishVariantKey = "englishVariant"
+    private static let startAtLoginDefaultAppliedKey = "startAtLoginDefaultApplied"
 
     /// The writer's English; until the user picks one, the Mac's language settings decide.
     var englishVariant: EnglishVariant {
@@ -79,6 +81,16 @@ final class AppSettings {
 
     init() {
         offBundles = Set(UserDefaults.standard.stringArray(forKey: Self.offBundlesKey) ?? [])
+    }
+
+    /// Turns Start at login on once, so a later choice in the menu is never overridden. Skipped while the app runs
+    /// from the disk image or a translocated copy, where the login item would point at a path that goes away.
+    func applyStartAtLoginDefault() {
+        let path = Bundle.main.bundlePath
+        guard !UserDefaults.standard.bool(forKey: Self.startAtLoginDefaultAppliedKey),
+              !path.hasPrefix("/Volumes/"), !path.contains("/AppTranslocation/") else { return }
+        try? SMAppService.mainApp.register()
+        if SMAppService.mainApp.status == .enabled { UserDefaults.standard.set(true, forKey: Self.startAtLoginDefaultAppliedKey) }
     }
 
     func isEnabled(for bundleID: String) -> Bool { !paused && !offBundles.contains(bundleID) }
