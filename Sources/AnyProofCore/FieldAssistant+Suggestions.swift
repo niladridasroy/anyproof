@@ -194,6 +194,8 @@ extension FieldAssistant {
             }
         }
         submit()
+        // An Accept that changed nothing leaves the text as it was, so submit() skips it; the hidden suggestions come back.
+        if case .confirmed = outcome {} else { redraw() }
     }
 
     /// Numbers only, never text: the code, the requested range, what the app actually selected, and how far the
