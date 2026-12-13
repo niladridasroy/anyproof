@@ -230,3 +230,22 @@ final class KeychainCredentialSourceTests: XCTestCase {
         XCTAssertThrowsError(try source.credential(providerId: "test-provider"))
     }
 }
+
+final class SelectionDriftWindowTests: XCTestCase {
+    func testWindowCoversThreeCharactersEachSideInBothSpaces() throws {
+        let window = try XCTUnwrap(ReplaceExecutor.contextWindow(around: CFRange(location: 10, length: 4), shift: -1, valueLength: 30))
+        XCTAssertEqual(window.value, NSRange(location: 7, length: 10))
+        XCTAssertEqual(window.selection.location, 6)
+        XCTAssertEqual(window.selection.length, 10)
+    }
+
+    func testWindowIsClippedAtTheEdgesOfTheField() throws {
+        let window = try XCTUnwrap(ReplaceExecutor.contextWindow(around: CFRange(location: 1, length: 3), shift: 1, valueLength: 5))
+        XCTAssertEqual(window.value, NSRange(location: 0, length: 5))
+        XCTAssertEqual(window.selection.location, 1)
+    }
+
+    func testShiftBeforeTheStartOfTheFieldHasNoWindow() {
+        XCTAssertNil(ReplaceExecutor.contextWindow(around: CFRange(location: 0, length: 3), shift: -1, valueLength: 10))
+    }
+}
