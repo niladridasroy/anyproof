@@ -86,9 +86,8 @@ final class AppSettings {
     /// Turns Start at login on once, so a later choice in the menu is never overridden. Skipped while the app runs
     /// from the disk image or a translocated copy, where the login item would point at a path that goes away.
     func applyStartAtLoginDefault() {
-        let path = Bundle.main.bundlePath
         guard !UserDefaults.standard.bool(forKey: Self.startAtLoginDefaultAppliedKey),
-              !path.hasPrefix("/Volumes/"), !path.contains("/AppTranslocation/") else { return }
+              !InstallLocation.isTemporary(bundlePath: Bundle.main.bundlePath) else { return }
         try? SMAppService.mainApp.register()
         if SMAppService.mainApp.status == .enabled { UserDefaults.standard.set(true, forKey: Self.startAtLoginDefaultAppliedKey) }
     }
