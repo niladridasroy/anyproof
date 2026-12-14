@@ -51,13 +51,15 @@ fn rerequest_costs_more_tokens_and_a_budget_sized_for_strict_drop_pauses_it() {
     let (strict_tokens, rerequest_tokens) = (total_tokens(&strict), total_tokens(&rerequest));
     let ratio = rerequest_tokens.iter().sum::<u64>() as f64 / strict_tokens.iter().sum::<u64>() as f64;
     println!("strict {strict_tokens:?} rerequest {rerequest_tokens:?} ratio {ratio:.2}");
-    assert!((1.4..=2.5).contains(&ratio), "re-request token ratio {ratio:.2} is outside the measured range");
+    // The instructions are sent with every request, so longer instructions narrow the ratio.
+    assert!((1.2..=2.5).contains(&ratio), "re-request token ratio {ratio:.2} is outside the measured range");
     for runs in [&strict, &rerequest] {
         assert!(runs.iter().all(|steps| steps.last().unwrap().total_cancelled >= 1), "the short pause cancels a request");
     }
 
     for (index, tokens) in strict_tokens.iter().enumerate() {
-        let budget = (*tokens as f64 * 1.1) as u32;
+        // Exactly what strict drop uses: the budget is checked before each request, so strict drop's last request still fits.
+        let budget = *tokens as u32;
         let script = stale_comparison_scripts(SHORT_PAUSE_MS).remove(index);
         let mut outcomes = Vec::new();
         for policy in [ResendPolicy::StrictDrop, ResendPolicy::ReRequestUnchanged] {
