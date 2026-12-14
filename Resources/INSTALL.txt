@@ -1,9 +1,0 @@
-AnyProof for macOS (Apple Silicon, macOS 14 or later)
-
-1. Drag AnyProof onto Applications.
-2. Open AnyProof from Applications.
-3. The setup window opens on first run. Follow it and turn AnyProof on under
-   System Settings > Privacy & Security > Accessibility when asked.
-
-AnyProof lives in the menu bar. Its menu changes the tone and the model, pauses checking,
-and opens setup again.
