@@ -79,6 +79,8 @@ final class FieldAssistant {
     /// Finished results per field, in memory only; reused when the field comes back with exactly the same text.
     var resultCache: [(element: AXUIElement, text: String, ai: [ShownSuggestion], grammar: [ShownSuggestion],
                                improve: [ShownSuggestion], held: Range<Int>?, complete: Bool)] = []
+    /// Sentences accepted from the AI, per text box, in memory only: neither AI layer suggests on them again.
+    var acceptedSentences: [(element: AXUIElement, sentences: Set<String>)] = []
 
     init(settings: AppSettings, counters: OutcomeCounterStore, provider: AssistProvider?, tones: ToneCatalog,
          dictionary: PersonalDictionary) {
@@ -328,7 +330,7 @@ final class FieldAssistant {
         if case .providerFailed(.CredentialUnavailable) = result.outcome, provider.map({ $0.providerId() != "apple-fm" }) == true { keyRejected = true }
         if case .completed = result.outcome,
            let diagnostics = eligible(CheckResult(revision: result.revision, diagnostics: result.diagnostics, rejectedSpans: 0, rejectedEdits: 0)) {
-            aiSuggestions = settledRewrites(sentenceCased(dictionary.keepingDictionaryWords(TokenLikeWordFilter.withoutTokens(diagnostics))), improve: false).map { ShownSuggestion(diagnostic: $0, isAI: true) }.filter { !dismissed.contains($0.dismissKey) }
+            aiSuggestions = settledRewrites(sentenceCased(dictionary.keepingDictionaryWords(TokenLikeWordFilter.withoutTokens(withoutAccepted(diagnostics)))), improve: false).map { ShownSuggestion(diagnostic: $0, isAI: true) }.filter { !dismissed.contains($0.dismissKey) }
         }
         redraw()
     }
