@@ -14,6 +14,7 @@ public func anyproofMain() {
     let application = NSApplication.shared
     application.setActivationPolicy(.accessory)
     MainActor.assumeIsolated {
+        if ApplicationsFolderMover.offerMove() { exit(0) }
         let dataFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AnyProof")
         let counters = OutcomeCounterStore(fileURL: dataFolder.appendingPathComponent("outcome-counts.json"))
