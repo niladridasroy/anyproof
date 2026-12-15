@@ -27,6 +27,7 @@ struct ShownSuggestion {
 final class FieldAssistant {
     let settings: AppSettings
     let counters: OutcomeCounterStore
+    let diagnosticFiles: DiagnosticFiles
     let tones: ToneCatalog
     let dictionary: PersonalDictionary
     private(set) var provider: AssistProvider?
@@ -66,6 +67,10 @@ final class FieldAssistant {
     var countedImprovements: Set<String> = []
     var lastDrawRecord: String?
     var indicatorTrace: [String] = []
+    var latencyTrace: [String]?
+    var editStartTimes: [Int: ContinuousClock.Instant] = [:]
+    var editToRedMs: [Int: Int] = [:]
+    var redrawingForFreshResult = false
     /// The last Accept's result code (an identifier, never text), shown in the menu so a refused Accept is visible.
     var lastAcceptOutcome: String?
     /// The revision whose grammar fixes may show: once the AI has answered for it, or after `grammarWaitSeconds`.
@@ -86,6 +91,7 @@ final class FieldAssistant {
          dictionary: PersonalDictionary) {
         self.settings = settings
         self.counters = counters
+        diagnosticFiles = DiagnosticFiles(folder: counters.fileURL.deletingLastPathComponent(), enabled: settings.diagnosticTraces)
         self.tones = tones
         self.dictionary = dictionary
         sentenceChecker = GrammarChecker.withVariant(variant: settings.englishVariant)
@@ -282,6 +288,7 @@ final class FieldAssistant {
         }
         observeWatches(fresh.text, element: fresh.identity.element, byAssistant: replacing)
         current = fresh
+        stampEditStart(revision: fresh.revision)
         redraw()
         analysed = analysed.filter { $0.key > fresh.revision - analysedSnapshotsKept }
         analysed[fresh.revision] = fresh
@@ -316,7 +323,7 @@ final class FieldAssistant {
             shown.dictionaryWord = inside.count == 1 ? inside.first : nil
             return shown
         }.filter { !dismissed.contains($0.dismissKey) }
-        redraw()
+        redrawForFreshResult()
     }
 
     private func receiveAI(_ result: AssistResult) {
@@ -332,7 +339,8 @@ final class FieldAssistant {
            let diagnostics = eligible(CheckResult(revision: result.revision, diagnostics: result.diagnostics, rejectedSpans: 0, rejectedEdits: 0)) {
             aiSuggestions = settledRewrites(sentenceCased(dictionary.keepingDictionaryWords(TokenLikeWordFilter.withoutTokens(withoutAccepted(diagnostics)))), improve: false).map { ShownSuggestion(diagnostic: $0, isAI: true) }.filter { !dismissed.contains($0.dismissKey) }
         }
-        redraw()
+        redrawForFreshResult()
+        recordLatency(result)
     }
 
     /// Gate and unresolved-range filter for a result on the current revision; nil when it may not be shown.
@@ -391,6 +399,7 @@ final class FieldAssistant {
         recordDraw(current, shown: aiSuggestions + grammar + blue, placed: placed, gate: gateRejection)
         guard !placed.flatMap(\.rects).isEmpty, gateRejection == nil else { return hideAll() }
         placedSuggestions = placed
+        noteFirstRedPlaced(placed.contains { !$0.suggestion.isImprovement }, revision: current.revision)
         // The card sits above the text; underlines of the next line must not show through it.
         func uncovered(_ rects: [CGRect]) -> [CGRect] {
             card.isShowing ? rects.filter { !OverlayController.toCocoa($0).intersects(card.frame) } : rects

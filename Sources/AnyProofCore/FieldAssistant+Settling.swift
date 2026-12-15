@@ -4,6 +4,8 @@ import WaCore
 
 /// Fields whose last finished results are kept in memory, so returning to an unchanged field shows them at once.
 private let cachedFieldsKept = 8
+private let latencyRevisionsKept = 50
+private let latencyLinesKept = 200
 
 /// Result caching, sentence settling and the draw record and corner tick that follow each redraw.
 extension FieldAssistant {
@@ -122,8 +124,7 @@ extension FieldAssistant {
             + "selection_events=\(counts[.selectionChanged] ?? 0) focus_events=\(counts[.focusChanged] ?? 0)"
         guard line != indicatorTrace.last else { return }
         indicatorTrace = Array((indicatorTrace + [line]).suffix(40))
-        try? (indicatorTrace.joined(separator: "\n") + "\n").write(
-            to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("indicator-trace.txt"), atomically: true, encoding: .utf8)
+        diagnosticFiles.write(indicatorTrace.joined(separator: "\n") + "\n", to: .indicatorTrace)
     }
 
     /// One line of numbers and codes, never text, describing the last draw: what was there to show, what could be
@@ -150,7 +151,45 @@ extension FieldAssistant {
             + "field=\(box(AX.frame(snapshot.identity.element))) visible=\(box(AX.visibleFrame(snapshot.identity.element)))\n"
         guard line != lastDrawRecord else { return }
         lastDrawRecord = line
-        try? line.write(to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("last-draw.txt"),
-                        atomically: true, encoding: .utf8)
+        diagnosticFiles.write(line, to: .lastDraw)
+    }
+
+    func stampEditStart(revision: Int) {
+        editStartTimes[revision] = ContinuousClock.now
+        editStartTimes = editStartTimes.filter { $0.key > revision - latencyRevisionsKept }
+        editToRedMs = editToRedMs.filter { $0.key > revision - latencyRevisionsKept }
+    }
+
+    func redrawForFreshResult() {
+        redrawingForFreshResult = true
+        redraw()
+        redrawingForFreshResult = false
+    }
+
+    /// Only a redraw caused by a result for this revision counts, so suggestions carried over from the previous text do not read as instant.
+    func noteFirstRedPlaced(_ redPlaced: Bool, revision: Int) {
+        guard redrawingForFreshResult, redPlaced, editToRedMs[revision] == nil, let start = editStartTimes[revision] else { return }
+        editToRedMs[revision] = Self.milliseconds(since: start)
+    }
+
+    /// Numbers only, never text: one line per answered revision, the whole list rewritten like the indicator trace.
+    func recordLatency(_ result: AssistResult) {
+        guard diagnosticFiles.enabled else { return }
+        let revision = Int(result.revision)
+        let record = LatencyRecord(
+            revision: revision, editToRedMs: editToRedMs[revision],
+            editToAIMs: editStartTimes[revision].map { Self.milliseconds(since: $0) }, providerMs: Int(result.providerMs),
+            sentencesSent: Int(result.sentencesSent), sentencesReused: 0)
+        let file = diagnosticFiles.url(.latencyTrace)
+        // Loaded once so a baseline collected across restarts is not wiped by the first result of a launch.
+        let earlier = latencyTrace ?? ((try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
+        let kept = Array((earlier + [record.line]).suffix(latencyLinesKept))
+        latencyTrace = kept
+        diagnosticFiles.write(kept.joined(separator: "\n") + "\n", to: .latencyTrace)
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let elapsed = ContinuousClock.now - start
+        return Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
     }
 }
