@@ -10,16 +10,23 @@ private let hoverMargin: CGFloat = 8
 extension FieldAssistant {
     /// Opens the card when the caret sits inside an underlined suggestion.
     func openCard(at selection: CFRange?) {
-        guard let selection, selection.length == 0 else { return card.hide() }
+        guard let selection, selection.length == 0 else { return hideCard() }
         let hit = placedSuggestions.first {
             $0.suggestion.range.location <= selection.location && selection.location <= $0.suggestion.range.location + $0.suggestion.range.length
         }
         guard let hit else {
-            card.hide()
+            hideCard()
             cardSuggestion = nil
             return
         }
         showCard(hit.suggestion, rects: hit.rects)
+    }
+
+    // A rewrite held back for the card's grammar fix is drawn again once the card closes.
+    private func hideCard() {
+        guard card.isShowing else { return }
+        card.hide()
+        redraw()
     }
 
     /// Opens the card for the underline under the mouse; closes it once the mouse leaves both the underline and the card.
