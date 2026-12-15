@@ -68,6 +68,9 @@ pub struct AssistCounts {
 
 // More concurrent requests than this only queue up at the provider's rate limit.
 const IN_FLIGHT_CAP: usize = 3;
+// The on-device model runs one generation at a time, so more only compete for the same chip.
+const ON_DEVICE_IN_FLIGHT_CAP: usize = 1;
+const ON_DEVICE_PROVIDER_ID: &str = "apple-fm";
 
 pub(crate) enum CallOutcome {
     Response(Result<AssistResponse, ProviderError>, u32),
@@ -119,10 +122,11 @@ impl AssistSession {
     #[uniffi::constructor]
     pub fn new(provider: Arc<dyn AssistProvider>, listener: Arc<dyn AssistListener>, config: AssistConfig) -> Arc<Self> {
         let (results, result_receiver) = channel::<AssistResult>();
+        let in_flight_cap = if provider.provider_id() == ON_DEVICE_PROVIDER_ID { ON_DEVICE_IN_FLIGHT_CAP } else { IN_FLIGHT_CAP };
         let scheduler = SentenceScheduler::new(
             SchedulerConfig {
                 max_input_chars: config.budget.max_input_chars,
-                in_flight_cap: IN_FLIGHT_CAP,
+                in_flight_cap,
                 retry_after: Duration::from_millis(u64::from(config.retry_after_ms)),
                 complete_on_idle: config.complete_on_idle,
             },
