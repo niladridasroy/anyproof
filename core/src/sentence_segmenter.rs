@@ -31,15 +31,18 @@ pub fn segment_sentences(snapshot: &str) -> Vec<Sentence> {
         let utf16_start = snapshot[..byte_begin].encode_utf16().count() as u32;
         let utf16_end = utf16_start + text.encode_utf16().count() as u32;
         let trailing = &bound[trimmed_start + text.len()..];
-        let ends_with_terminator = text.trim_end_matches(CLOSERS).ends_with(TERMINATORS);
         sentences.push(Sentence {
             utf16_start,
             utf16_end,
             text: text.to_string(),
-            complete: ends_with_terminator || trailing.contains('\n'),
+            complete: ends_with_terminator(text) || trailing.contains('\n'),
         });
     }
     sentences
+}
+
+pub(crate) fn ends_with_terminator(text: &str) -> bool {
+    text.trim_end_matches(CLOSERS).ends_with(TERMINATORS)
 }
 
 /// UAX #29 bounds, with a bound that ends in a title or Latin abbreviation joined to the next one on the same line.

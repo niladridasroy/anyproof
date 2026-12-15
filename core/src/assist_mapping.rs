@@ -46,14 +46,15 @@ pub enum StructureViolation {
     RewriteTooLong,
 }
 
-/// Validates `items` against the sentences that were sent (`sent[i]` has sentence_id `i`). Any structural
-/// violation (unknown or repeated id, unknown category, rewrite over the output cap) rejects the whole response.
-pub fn map_suggestions(snapshot: &str, sent: &[Sentence], items: &[AssistItem], max_output_tokens: u32, guards: GuardSet)
+/// Validates `items` against the sentences that were sent. `lines` holds every sentence sent, context included,
+/// and `checked[id]` is the index in `lines` of sentence `id`. Any structural violation (unknown or repeated id,
+/// unknown category, rewrite over the output cap) rejects the whole response.
+pub fn map_suggestions(snapshot: &str, lines: &[Sentence], checked: &[usize], items: &[AssistItem], max_output_tokens: u32, guards: GuardSet)
     -> Result<MappedSuggestions, StructureViolation> {
     let max_rewrite_chars = (max_output_tokens.saturating_mul(CHARS_PER_TOKEN)) as usize;
     let mut seen = HashSet::new();
     for item in items {
-        if item.sentence_id as usize >= sent.len() {
+        if item.sentence_id as usize >= checked.len() {
             return Err(StructureViolation::UnknownSentenceId);
         }
         if !seen.insert(item.sentence_id) {
@@ -73,8 +74,8 @@ pub fn map_suggestions(snapshot: &str, sent: &[Sentence], items: &[AssistItem], 
             mapped.verdicts.push((item.sentence_id, SuggestionVerdict::NoSuggestion));
             continue;
         };
-        let index = item.sentence_id as usize;
-        let sentence = &sent[index];
+        let position = checked[item.sentence_id as usize];
+        let sentence = &lines[position];
         if rewrite == sentence.text {
             mapped.rejected_no_op += 1;
             mapped.verdicts.push((item.sentence_id, SuggestionVerdict::NoOp));
@@ -85,10 +86,10 @@ pub fn map_suggestions(snapshot: &str, sent: &[Sentence], items: &[AssistItem], 
             mapped.verdicts.push((item.sentence_id, SuggestionVerdict::ProtectedToken));
             continue;
         }
-        let neighbours: Vec<&str> = [index.checked_sub(1), Some(index + 1)]
+        let neighbours: Vec<&str> = [position.checked_sub(1), Some(position + 1)]
             .into_iter()
             .flatten()
-            .filter_map(|neighbour| sent.get(neighbour).map(|sentence| sentence.text.as_str()))
+            .filter_map(|neighbour| lines.get(neighbour).map(|sentence| sentence.text.as_str()))
             .collect();
         if let Some(rejection) = guard_rejection(&sentence.text, rewrite, &neighbours, guards) {
             *match rejection {
@@ -145,7 +146,7 @@ mod tests {
             item(2, "We were very happy.", "word_choice"),
             AssistItem { sentence_id: 3, rewrite: None, category: "clarity".into() },
         ];
-        let mapped = map_suggestions(SNAPSHOT, &sent, &items, 100, GuardSet::ALL).unwrap();
+        let mapped = map_suggestions(SNAPSHOT, &sent, &(0..sent.len()).collect::<Vec<_>>(), &items, 100, GuardSet::ALL).unwrap();
         assert_eq!(mapped.diagnostics.len(), 2);
         for diagnostic in &mapped.diagnostics {
             assert_eq!(diagnostic.rule_id, None);
@@ -164,7 +165,7 @@ mod tests {
             item(1, "The meeting is at 11:30 in room 4.", "fluency"),
             item(2, " We was very really happy. ", "fluency"),
         ];
-        let mapped = map_suggestions(SNAPSHOT, &sent, &items, 100, GuardSet::ALL).unwrap();
+        let mapped = map_suggestions(SNAPSHOT, &sent, &(0..sent.len()).collect::<Vec<_>>(), &items, 100, GuardSet::ALL).unwrap();
         assert!(mapped.diagnostics.is_empty());
         assert_eq!((mapped.rejected_no_op, mapped.rejected_protected_token), (2, 1));
     }
@@ -172,17 +173,33 @@ mod tests {
     #[test]
     fn rejects_structurally_invalid_responses_whole() {
         let sent = segment_sentences(SNAPSHOT);
-        assert_eq!(map_suggestions(SNAPSHOT, &sent, &[item(9, "x", "tone")], 100, GuardSet::ALL), Err(StructureViolation::UnknownSentenceId));
-        assert_eq!(map_suggestions(SNAPSHOT, &sent, &[item(1, "x", "tone"), item(1, "y", "tone")], 100, GuardSet::ALL),
+        assert_eq!(map_suggestions(SNAPSHOT, &sent, &(0..sent.len()).collect::<Vec<_>>(), &[item(9, "x", "tone")], 100, GuardSet::ALL), Err(StructureViolation::UnknownSentenceId));
+        assert_eq!(map_suggestions(SNAPSHOT, &sent, &(0..sent.len()).collect::<Vec<_>>(), &[item(1, "x", "tone"), item(1, "y", "tone")], 100, GuardSet::ALL),
                    Err(StructureViolation::RepeatedSentenceId));
-        assert_eq!(map_suggestions(SNAPSHOT, &sent, &[item(1, "x", "grammar")], 100, GuardSet::ALL), Err(StructureViolation::UnknownCategory));
-        assert_eq!(map_suggestions(SNAPSHOT, &sent, &[item(1, "a long rewrite", "tone")], 2, GuardSet::ALL), Err(StructureViolation::RewriteTooLong));
+        assert_eq!(map_suggestions(SNAPSHOT, &sent, &(0..sent.len()).collect::<Vec<_>>(), &[item(1, "x", "grammar")], 100, GuardSet::ALL), Err(StructureViolation::UnknownCategory));
+        assert_eq!(map_suggestions(SNAPSHOT, &sent, &(0..sent.len()).collect::<Vec<_>>(), &[item(1, "a long rewrite", "tone")], 2, GuardSet::ALL), Err(StructureViolation::RewriteTooLong));
     }
 
     #[test]
     fn a_sentence_list_from_another_snapshot_fails_range_validation() {
         let sent = segment_sentences("Other text here. We was happy.");
-        let mapped = map_suggestions(SNAPSHOT, &sent, &[item(1, "We were happy.", "fluency")], 100, GuardSet::ALL).unwrap();
+        let mapped = map_suggestions(SNAPSHOT, &sent, &(0..sent.len()).collect::<Vec<_>>(), &[item(1, "We were happy.", "fluency")], 100, GuardSet::ALL).unwrap();
         assert_eq!((mapped.diagnostics.len(), mapped.rejected_invalid_range), (0, 1));
+    }
+
+    #[test]
+    fn an_item_for_a_context_line_is_an_unknown_sentence_id() {
+        let snapshot = "One here. Two here. Three here.";
+        let lines = segment_sentences(snapshot);
+        assert_eq!(map_suggestions(snapshot, &lines, &[1], &[item(1, "x", "tone")], 100, GuardSet::ALL), Err(StructureViolation::UnknownSentenceId));
+    }
+
+    #[test]
+    fn the_neighbour_guard_sees_context_lines() {
+        let snapshot = "She say the trial results looks promising. Okafor at Mount Sinai yesterday. Fine.";
+        let lines = segment_sentences(snapshot);
+        let guards = GuardSet { name: false, ..GuardSet::ALL };
+        let mapped = map_suggestions(snapshot, &lines, &[1], &[item(0, "She said the trial results look promising.", "fluency")], 100, guards).unwrap();
+        assert_eq!((mapped.diagnostics.len(), mapped.rejected_neighbour), (0, 1));
     }
 }

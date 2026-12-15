@@ -1,6 +1,6 @@
 //! Test driver: replays a scripted editing session through an `AssistSession` and reports counts and timings only.
 
-use crate::assist_contract::{AssistProvider, AssistResult};
+use crate::assist_contract::{AssistOutcome, AssistProvider, AssistResult};
 use crate::assist_session::{AssistConfig, AssistListener, AssistSession};
 use crate::sentence_segmenter::segment_sentences;
 use crate::utf16_mapping::utf16_substring;
@@ -68,10 +68,14 @@ impl AssistListener for ResultInbox {
 }
 
 impl ResultInbox {
+    /// The first result for `revision` with nothing left waiting, or that reports why it stopped.
     fn wait_for(&self, revision: u64, deadline: Instant) -> Option<AssistResult> {
         let mut results = self.results.lock().expect("inbox lock poisoned");
         loop {
-            if let Some(found) = results.iter().find(|result| result.revision == revision) {
+            let settled = |result: &&AssistResult| {
+                result.revision == revision && (result.waiting_sentences == 0 || result.outcome != AssistOutcome::Completed)
+            };
+            if let Some(found) = results.iter().find(settled) {
                 return Some(found.clone());
             }
             let remaining = deadline.checked_duration_since(Instant::now())?;

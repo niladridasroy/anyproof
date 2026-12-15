@@ -1,21 +1,19 @@
-//! Automatic AI for one text field, separate from the grammar `ProofreadSession`: its own worker, its own
-//! serialised delivery thread, the same latest-revision-only delivery. A newer submission cancels the request in
-//! flight; a result for a revision that is no longer current is dropped, never re-anchored.
+//! Automatic AI for one text field, separate from the grammar `ProofreadSession`. A `SentenceScheduler` decides
+//! what goes out: each finished sentence at once, one being edited after a pause, only new or changed ones, with
+//! the rest of the text as context.
+//! Every submit and every finished request delivers a result for the latest revision, composed from the answers
+//! so far, on one serialised delivery thread; a result whose revision is no longer current is dropped.
 
-use crate::english_variant::{with_variant, EnglishVariant};
 use crate::assist_budget::{AssistBudget, BudgetCounter, BudgetUsage};
 use crate::assist_contract::*;
-use crate::assist_guards::GuardSet;
-use crate::assist_mapping::{map_suggestions, StructureViolation, CHARS_PER_TOKEN};
+use crate::assist_scheduler::{Batch, Decision, SchedulerConfig, SentenceAnswer, SentenceScheduler};
+use crate::english_variant::EnglishVariant;
 use crate::proofread_session::SessionError;
-use crate::sentence_segmenter::{segment_sentences, Sentence};
-use std::collections::hash_map::DefaultHasher;
-use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -26,24 +24,17 @@ pub trait AssistListener: Send + Sync {
     fn on_assist_result(&self, result: AssistResult);
 }
 
-/// What to send after an edit. StrictDrop sends only sentences never sent before in this field (so suggestions
-/// on unchanged sentences are lost with the stale result); ReRequestUnchanged resends every complete sentence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum ResendPolicy {
-    StrictDrop,
-    ReRequestUnchanged,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AssistConfig {
     pub field_id: String,
     pub task: AssistTask,
     pub timeout_ms: u32,
+    /// Idle time after the last edit before a sentence being edited is sent, and in messaging composers the
+    /// unfinished last sentence too.
     pub debounce_ms: u32,
-    pub resend_policy: ResendPolicy,
     pub budget: AssistBudget,
-    /// Messaging composers: a request fires only after `debounce_ms` of idle (no edit, and the host resubmits on
-    /// a selection change), so the unfinished last fragment counts as complete and the whole message is sent.
+    /// Messaging composers: after `debounce_ms` with no edit (the host resubmits on a selection change), the
+    /// unfinished last fragment counts as complete, so a message without end punctuation is still checked.
     pub complete_on_idle: bool,
     /// Fields under the Technical Writing profile: automatic AI rewriting is off, nothing is sent to the
     /// provider, and every submission is answered with `OffInTechnicalProfile`. Grammar is unaffected.
@@ -51,6 +42,9 @@ pub struct AssistConfig {
     /// The writer's English, named in every request's instructions; None leaves the instructions unchanged.
     #[uniffi(default = None)]
     pub english_variant: Option<EnglishVariant>,
+    /// How long a sentence whose request failed waits before it is sent again.
+    #[uniffi(default = 10_000)]
+    pub retry_after_ms: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Record)]
@@ -72,83 +66,93 @@ pub struct AssistCounts {
     pub callback_failures: u64,
 }
 
-enum CallOutcome {
+// More concurrent requests than this only queue up at the provider's rate limit.
+const IN_FLIGHT_CAP: usize = 3;
+// The on-device model runs one generation at a time, so more only compete for the same chip.
+const ON_DEVICE_IN_FLIGHT_CAP: usize = 1;
+const ON_DEVICE_PROVIDER_ID: &str = "apple-fm";
+
+pub(crate) enum CallOutcome {
     Response(Result<AssistResponse, ProviderError>, u32),
     Cancelled,
 }
 
-struct InFlight {
-    request_id: u64,
-    revision: u64,
-    outcome: Sender<CallOutcome>,
+/// A scheduled request still running; `call_id` is its current provider call (a repair gets a new one).
+pub(crate) struct InFlight {
+    pub(crate) call_id: u64,
+    pub(crate) outcome: Sender<CallOutcome>,
 }
 
-struct State {
-    latest: u64,
-    closed: bool,
-    counts: AssistCounts,
-    budget: BudgetCounter,
-    in_flight: Option<InFlight>,
-    /// Hashes of sentence text already sent for this field; memory only, used only for change detection.
-    sent_hashes: HashSet<u64>,
+pub(crate) struct State {
+    pub(crate) latest: u64,
+    // Memory only: the writer's text, so a late answer is composed onto what is on screen now.
+    latest_text: String,
+    pub(crate) closed: bool,
+    pub(crate) counts: AssistCounts,
+    pub(crate) budget: BudgetCounter,
+    scheduler: SentenceScheduler,
+    /// By the scheduler's request id.
+    pub(crate) in_flight: HashMap<u64, InFlight>,
+    results: Option<Sender<AssistResult>>,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     state: Mutex<State>,
     in_callback: Mutex<()>,
     delivery_thread: OnceLock<ThreadId>,
-    provider: Arc<dyn AssistProvider>,
-    config: AssistConfig,
+    pub(crate) provider: Arc<dyn AssistProvider>,
+    pub(crate) config: AssistConfig,
+}
+
+/// What a scheduler decision asks for, run once the state lock is released.
+#[derive(Default)]
+pub(crate) struct Actions {
+    start: Vec<(Batch, Receiver<CallOutcome>)>,
+    cancel: Vec<InFlight>,
 }
 
 #[derive(uniffi::Object)]
 pub struct AssistSession {
     shared: Arc<Shared>,
-    jobs: Mutex<Option<Sender<(u64, String)>>>,
+    idle_jobs: Mutex<Option<Sender<u64>>>,
 }
 
 #[uniffi::export]
 impl AssistSession {
     #[uniffi::constructor]
     pub fn new(provider: Arc<dyn AssistProvider>, listener: Arc<dyn AssistListener>, config: AssistConfig) -> Arc<Self> {
+        let (results, result_receiver) = channel::<AssistResult>();
+        let in_flight_cap = if provider.provider_id() == ON_DEVICE_PROVIDER_ID { ON_DEVICE_IN_FLIGHT_CAP } else { IN_FLIGHT_CAP };
+        let scheduler = SentenceScheduler::new(
+            SchedulerConfig {
+                max_input_chars: config.budget.max_input_chars,
+                in_flight_cap,
+                retry_after: Duration::from_millis(u64::from(config.retry_after_ms)),
+                complete_on_idle: config.complete_on_idle,
+            },
+            Box::new(|| NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)),
+        );
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 latest: 0,
+                latest_text: String::new(),
                 closed: false,
                 counts: AssistCounts::default(),
                 budget: BudgetCounter::new(config.budget),
-                in_flight: None,
-                sent_hashes: HashSet::new(),
+                scheduler,
+                in_flight: HashMap::new(),
+                results: Some(results),
             }),
             in_callback: Mutex::new(()),
             delivery_thread: OnceLock::new(),
             provider,
             config,
         });
-        let (jobs, job_receiver) = channel::<(u64, String)>();
-        let (results, result_receiver) = channel::<AssistResult>();
-        let worker = Arc::clone(&shared);
-        thread::spawn(move || {
-            let debounce = Duration::from_millis(u64::from(worker.config.debounce_ms));
-            while let Ok(mut job) = job_receiver.recv() {
-                loop {
-                    match job_receiver.recv_timeout(debounce) {
-                        Ok(newer) => job = newer,
-                        Err(RecvTimeoutError::Timeout) => break,
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                }
-                let (revision, text) = job;
-                if worker.lock().latest != revision {
-                    worker.lock().counts.superseded += 1;
-                    continue;
-                }
-                if let Some(result) = worker.run_request(revision, &text) {
-                    if results.send(result).is_err() {
-                        break;
-                    }
-                }
-            }
+        let idle_jobs = (!shared.config.technical_profile).then(|| {
+            let (jobs, job_receiver) = channel::<u64>();
+            let worker = Arc::clone(&shared);
+            thread::spawn(move || worker.run_idle_timer(job_receiver));
+            jobs
         });
         let delivery = Arc::clone(&shared);
         thread::spawn(move || {
@@ -171,12 +175,12 @@ impl AssistSession {
                 }
             }
         });
-        Arc::new(Self { shared, jobs: Mutex::new(Some(jobs)) })
+        Arc::new(Self { shared, idle_jobs: Mutex::new(idle_jobs) })
     }
 
-    /// Records `revision` as current, cancels any request for an older revision, and queues the snapshot.
+    /// Records `revision` as current, delivers what is already answered for it, and sends what is new.
     pub fn submit(&self, text: String, revision: u64) -> Result<(), SessionError> {
-        let superseded = {
+        let actions = {
             let mut state = self.shared.lock();
             if state.closed {
                 return Err(SessionError::SessionClosed);
@@ -185,16 +189,19 @@ impl AssistSession {
                 return Err(SessionError::RevisionNotNewer { submitted: revision, latest: state.latest });
             }
             state.latest = revision;
-            state.in_flight.take_if(|in_flight| in_flight.revision < revision)
+            state.latest_text = text;
+            if self.shared.config.technical_profile {
+                let result = self.shared.envelope(revision, 0, String::new(), AssistOutcome::OffInTechnicalProfile);
+                state.deliver(result);
+                return Ok(());
+            }
+            self.shared.apply_latest_text(&mut state, false)
         };
-        if let Some(in_flight) = superseded {
-            let _ = in_flight.outcome.send(CallOutcome::Cancelled);
-            self.shared.provider.cancel(in_flight.request_id);
+        self.shared.run(actions);
+        if let Some(jobs) = self.idle_jobs.lock().expect("idle job lock poisoned").as_ref() {
+            let _ = jobs.send(revision);
         }
-        match self.jobs.lock().expect("job lock poisoned").as_ref() {
-            Some(jobs) if jobs.send((revision, text)).is_ok() => Ok(()),
-            _ => Err(SessionError::SessionClosed),
-        }
+        Ok(())
     }
 
     pub fn counts(&self) -> AssistCounts {
@@ -207,16 +214,14 @@ impl AssistSession {
     }
 
     pub fn shutdown(&self) {
-        let in_flight = {
+        let (in_flight, results) = {
             let mut state = self.shared.lock();
             state.closed = true;
-            state.in_flight.take()
+            (state.in_flight.drain().map(|(_, in_flight)| in_flight).collect(), state.results.take())
         };
-        if let Some(in_flight) = in_flight {
-            let _ = in_flight.outcome.send(CallOutcome::Cancelled);
-            self.shared.provider.cancel(in_flight.request_id);
-        }
-        self.jobs.lock().expect("job lock poisoned").take();
+        drop(results);
+        self.shared.run(Actions { start: Vec::new(), cancel: in_flight });
+        self.idle_jobs.lock().expect("idle job lock poisoned").take();
         if self.shared.delivery_thread.get() != Some(&thread::current().id()) {
             drop(self.shared.in_callback.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
         }
@@ -231,24 +236,36 @@ impl Drop for AssistSession {
 
 /// Process-wide, so a provider shared by several sessions never sees a request id twice (a late cancel for
 /// one session's request must not hit another's).
-static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+pub(crate) static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
-fn text_hash(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
-}
+impl State {
+    // Sent under the state lock, so results reach the delivery thread in the order they were composed.
+    fn deliver(&mut self, result: AssistResult) {
+        if let Some(results) = &self.results {
+            let _ = results.send(result);
+        }
+    }
 
-fn estimate_tokens(chars: usize) -> u32 {
-    (chars as u32).div_ceil(CHARS_PER_TOKEN)
+    fn take(&mut self, decision: Decision) -> Actions {
+        let mut actions = Actions::default();
+        for request_id in decision.cancel {
+            actions.cancel.extend(self.in_flight.remove(&request_id));
+        }
+        for batch in decision.send {
+            let (outcome, outcomes) = channel();
+            self.in_flight.insert(batch.request_id, InFlight { call_id: batch.request_id, outcome });
+            actions.start.push((batch, outcomes));
+        }
+        actions
+    }
 }
 
 impl Shared {
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("assist state lock poisoned")
     }
 
-    fn envelope(&self, revision: u64, request_id: u64, model: String, outcome: AssistOutcome) -> AssistResult {
+    pub(crate) fn envelope(&self, revision: u64, request_id: u64, model: String, outcome: AssistOutcome) -> AssistResult {
         AssistResult {
             revision,
             correlation: AssistCorrelation { field_id: self.config.field_id.clone(), revision, request_id },
@@ -269,201 +286,95 @@ impl Shared {
             tokens_estimated: false,
             provider_ms: 0,
             repair_attempted: false,
+            answered: Vec::new(),
+            waiting_sentences: 0,
+            sentences_reused: 0,
+            sent_for_revision: 0,
         }
     }
 
-    /// Selects, budgets and sends one request, with one repair attempt after a structure violation; None when it
-    /// was cancelled by a newer revision.
-    fn run_request(self: &Arc<Self>, revision: u64, snapshot: &str) -> Option<AssistResult> {
-        if self.config.technical_profile {
-            return Some(self.envelope(revision, 0, String::new(), AssistOutcome::OffInTechnicalProfile));
+    /// Moves `result` to the latest revision and fills it from every answer so far.
+    fn compose_latest(state: &State, result: &mut AssistResult) {
+        let composed = state.scheduler.compose(&state.latest_text);
+        result.revision = state.latest;
+        result.correlation.revision = state.latest;
+        result.diagnostics = composed.diagnostics;
+        result.answered =
+            composed.answered.into_iter().map(|(utf16_start, utf16_end)| AnsweredSpan { utf16_start, utf16_end }).collect();
+        result.waiting_sentences = composed.waiting;
+        result.sentences_reused = composed.reused;
+    }
+
+    fn apply_latest_text(&self, state: &mut State, idle: bool) -> Actions {
+        let decision = state.scheduler.on_text(&state.latest_text, idle, Instant::now(), state.latest);
+        // Outside messaging a pause changes nothing shown unless it sends, so the host is not redrawn for nothing.
+        if idle && !self.config.complete_on_idle && decision.send.is_empty() {
+            return state.take(decision);
         }
-        let instructions = with_variant(assist_instructions(self.config.task), self.config.english_variant);
-        let budget = self.lock().budget.budget();
-        let (sent, skipped) = {
-            let mut state = self.lock();
-            let candidates: Vec<Sentence> = segment_sentences(snapshot)
-                .into_iter()
-                .filter(|sentence| sentence.complete || self.config.complete_on_idle)
-                .filter(|sentence| {
-                    self.config.resend_policy == ResendPolicy::ReRequestUnchanged
-                        || !state.sent_hashes.contains(&text_hash(&sentence.text))
-                })
-                .collect();
-            if candidates.is_empty() {
-                return Some(self.envelope(revision, 0, String::new(), AssistOutcome::NothingToSend));
-            }
-            if let Err(reason) = state.budget.admit() {
-                state.counts.paused += 1;
-                return Some(self.envelope(revision, 0, String::new(), AssistOutcome::Paused { reason }));
-            }
-            let mut input_chars = 0usize;
-            let (sent, oversized): (Vec<Sentence>, Vec<Sentence>) = candidates.into_iter().partition(|sentence| {
-                let fits = input_chars + sentence.text.chars().count() <= budget.max_input_chars as usize;
-                if fits {
-                    input_chars += sentence.text.chars().count();
+        let mut result = self.envelope(state.latest, 0, String::new(), AssistOutcome::Completed);
+        Self::compose_latest(state, &mut result);
+        result.skipped_over_input_cap = decision.skipped_over_input_cap;
+        if result.answered.is_empty() && result.waiting_sentences == 0 {
+            result.outcome = AssistOutcome::NothingToSend;
+        }
+        state.deliver(result);
+        state.take(decision)
+    }
+
+    /// Once a revision has stood for `debounce_ms`, a sentence being edited is sent, and in messaging the unfinished
+    /// last sentence is eligible.
+    fn run_idle_timer(self: &Arc<Self>, jobs: Receiver<u64>) {
+        let idle = Duration::from_millis(u64::from(self.config.debounce_ms));
+        while let Ok(mut revision) = jobs.recv() {
+            loop {
+                match jobs.recv_timeout(idle) {
+                    Ok(newer) => revision = newer,
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return,
                 }
-                fits
-            });
-            if sent.is_empty() {
-                let mut result = self.envelope(revision, 0, String::new(), AssistOutcome::NothingToSend);
-                result.skipped_over_input_cap = oversized.len() as u32;
-                return Some(result);
             }
-            for sentence in &sent {
-                state.sent_hashes.insert(text_hash(&sentence.text));
-            }
-            state.counts.requests += 1;
-            state.counts.sentences_sent += sent.len() as u64;
-            state.budget.record_request();
-            (sent, oversized.len() as u32)
-        };
-        let sentences: Vec<AssistSentence> = sent
-            .iter()
-            .enumerate()
-            .map(|(index, sentence)| AssistSentence { sentence_id: index as u32, text: sentence.text.clone() })
-            .collect();
-        let sent_chars: usize = sent.iter().map(|sentence| sentence.text.chars().count()).sum();
-        let mut attempt_instructions = instructions;
-        let mut spent = (0u32, 0u32, false);
-        let mut repaired = false;
-        loop {
-            let input_estimate = estimate_tokens(attempt_instructions.chars().count() + sent_chars);
-            let request = AssistRequest {
-                correlation: AssistCorrelation {
-                    field_id: self.config.field_id.clone(),
-                    revision,
-                    request_id: NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed),
-                },
-                task: self.config.task,
-                instructions: attempt_instructions.clone(),
-                sentences: sentences.clone(),
-                max_output_tokens: budget.max_output_tokens,
-            };
-            let (mut result, violation) = match self.attempt(request, snapshot, &sent, input_estimate) {
-                Attempt::Cancelled => return None,
-                Attempt::Done(result) => (result, None),
-                Attempt::Rejected(result, violation) => (result, Some(violation)),
-            };
-            result.input_tokens += spent.0;
-            result.output_tokens += spent.1;
-            result.tokens_estimated |= spent.2;
-            result.repair_attempted = repaired;
-            result.sentences_sent = sent.len() as u32;
-            result.skipped_over_input_cap = skipped;
-            let Some(violation) = violation else { return Some(result) };
-            let mut state = self.lock();
-            if repaired || state.latest != revision || state.budget.admit().is_err() {
-                state.counts.schema_violations += 1;
-                return Some(result);
-            }
-            state.budget.record_request();
-            state.counts.requests += 1;
-            state.counts.repairs += 1;
-            drop(state);
-            spent = (result.input_tokens, result.output_tokens, result.tokens_estimated);
-            attempt_instructions = with_variant(repair_instructions(self.config.task, violation, sent.len()), self.config.english_variant);
-            repaired = true;
-        }
-    }
-
-    /// One provider call: registers it as in flight so a newer revision can cancel it, waits up to the timeout,
-    /// maps the response and records its tokens. A structure violation is returned for the caller to repair.
-    fn attempt(self: &Arc<Self>, request: AssistRequest, snapshot: &str, sent: &[Sentence], input_estimate: u32) -> Attempt {
-        let revision = request.correlation.revision;
-        let request_id = request.correlation.request_id;
-        let max_output_tokens = request.max_output_tokens;
-        let (outcome_sender, outcome_receiver) = channel::<CallOutcome>();
-        {
-            let mut state = self.lock();
-            if state.latest != revision {
-                return Attempt::Cancelled;
-            }
-            state.in_flight = Some(InFlight { request_id, revision, outcome: outcome_sender.clone() });
-        }
-        let provider = Arc::clone(&self.provider);
-        let call_shared = Arc::clone(self);
-        thread::spawn(move || {
-            let started = Instant::now();
-            let response = provider.generate(request);
-            let elapsed = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
-            if outcome_sender.send(CallOutcome::Response(response, elapsed)).is_err() {
-                call_shared.lock().counts.late_ignored += 1;
-            }
-        });
-        let outcome = outcome_receiver.recv_timeout(Duration::from_millis(u64::from(self.config.timeout_ms)));
-        let mut state = self.lock();
-        state.in_flight.take_if(|in_flight| in_flight.request_id == request_id);
-        let mut violation = None;
-        let mut result = match outcome {
-            Ok(CallOutcome::Cancelled) | Ok(CallOutcome::Response(Err(ProviderError::Cancelled), _)) => {
-                state.counts.cancelled += 1;
-                state.budget.record_tokens(input_estimate);
-                state.counts.tokens += u64::from(input_estimate);
-                return Attempt::Cancelled;
-            }
-            Err(_) => {
-                state.counts.timeouts += 1;
-                drop(state);
-                self.provider.cancel(request_id);
-                state = self.lock();
-                self.envelope(revision, request_id, String::new(), AssistOutcome::TimedOut)
-            }
-            Ok(CallOutcome::Response(Err(ProviderError::SchemaViolation), _)) => {
-                violation = Some(None);
-                self.envelope(revision, request_id, String::new(), AssistOutcome::SchemaViolation)
-            }
-            Ok(CallOutcome::Response(Err(error), _)) => {
-                state.counts.provider_failures += 1;
-                self.envelope(revision, request_id, String::new(), AssistOutcome::ProviderFailed { error })
-            }
-            Ok(CallOutcome::Response(Ok(response), elapsed)) => {
-                let mut result = self.envelope(revision, request_id, response.model.clone(), AssistOutcome::Completed);
-                result.provider_ms = elapsed;
-                let output_chars: usize = response
-                    .items
-                    .iter()
-                    .map(|item| item.category.len() + item.rewrite.as_deref().map_or(0, |rewrite| rewrite.chars().count()))
-                    .sum();
-                result.tokens_estimated = response.input_tokens.is_none() || response.output_tokens.is_none();
-                result.output_tokens = response.output_tokens.unwrap_or_else(|| estimate_tokens(output_chars));
-                match map_suggestions(snapshot, sent, &response.items, max_output_tokens, GuardSet::ALL) {
-                    Ok(mapped) => {
-                        result.diagnostics = mapped.diagnostics;
-                        result.rejected_no_op = mapped.rejected_no_op;
-                        result.rejected_protected_token = mapped.rejected_protected_token;
-                        result.rejected_invalid_range = mapped.rejected_invalid_range;
-                        result.rejected_name = mapped.rejected_name;
-                        result.rejected_hedge = mapped.rejected_hedge;
-                        result.rejected_dialect = mapped.rejected_dialect;
-                        result.rejected_neighbour = mapped.rejected_neighbour;
-                    }
-                    Err(structure) => {
-                        violation = Some(Some(structure));
-                        result.outcome = AssistOutcome::SchemaViolation;
-                    }
+            let actions = {
+                let mut state = self.lock();
+                if state.closed {
+                    return;
                 }
-                result.input_tokens = response.input_tokens.unwrap_or(input_estimate);
-                result
-            }
-        };
-        if result.input_tokens == 0 {
-            result.input_tokens = input_estimate;
-            result.tokens_estimated = true;
-        }
-        let tokens = result.input_tokens + result.output_tokens;
-        state.budget.record_tokens(tokens);
-        state.counts.tokens += u64::from(tokens);
-        match violation {
-            Some(structure) => Attempt::Rejected(result, structure),
-            None => Attempt::Done(result),
+                if state.latest != revision {
+                    state.counts.superseded += 1;
+                    continue;
+                }
+                self.apply_latest_text(&mut state, true)
+            };
+            self.run(actions);
         }
     }
-}
 
-enum Attempt {
-    Done(AssistResult),
-    /// Failed structure validation (None: the provider itself reported a schema violation).
-    Rejected(AssistResult, Option<StructureViolation>),
-    Cancelled,
+    /// Records a finished request (answers, or None for a failure that backs its sentences off), delivers
+    /// `request_result`'s counters and outcome on the latest text, and returns what the scheduler releases next.
+    pub(crate) fn finish(&self, state: &mut State, request_id: u64, mut request_result: AssistResult,
+                         answers: Option<Vec<(String, SentenceAnswer)>>) -> Actions {
+        state.in_flight.remove(&request_id);
+        if state.closed {
+            return Actions::default();
+        }
+        let answered_here = answers.as_ref().map_or(0, Vec::len) as u32;
+        let decision = match answers {
+            Some(answers) => state.scheduler.on_answer(request_id, answers),
+            None => state.scheduler.on_failure(request_id, Instant::now()),
+        };
+        Self::compose_latest(state, &mut request_result);
+        request_result.sentences_reused = request_result.sentences_reused.saturating_sub(answered_here);
+        state.deliver(request_result);
+        state.take(decision)
+    }
+
+    pub(crate) fn run(self: &Arc<Self>, actions: Actions) {
+        for in_flight in actions.cancel {
+            let _ = in_flight.outcome.send(CallOutcome::Cancelled);
+            self.provider.cancel(in_flight.call_id);
+        }
+        for (batch, outcomes) in actions.start {
+            let shared = Arc::clone(self);
+            thread::spawn(move || shared.run_batch(batch, outcomes));
+        }
+    }
 }

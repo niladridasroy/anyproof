@@ -12,11 +12,11 @@ extension FieldAssistant {
     /// Keeps what the field shows for a later return to the same text, marked complete once red and blue have both answered.
     func stashResults() {
         guard let current else { return }
-        let redDone = (assist == nil ? grammarReleasedRevision : redAnsweredRevision) == current.revision
-        let blueDone = improve == nil || improveAnsweredRevision == current.revision
+        let redDone = grammarAnsweredRevision == current.revision && (assist == nil || redWaiting == 0)
+        let blueDone = improve == nil || blueWaiting == 0
         resultCache.removeAll { CFEqual($0.element, current.identity.element) }
         resultCache.append((current.identity.element, current.text, aiSuggestions, grammarSuggestions, improvementSuggestions,
-                            heldRange, redDone && blueDone))
+                            redDone && blueDone))
         if resultCache.count > cachedFieldsKept { resultCache.removeFirst() }
     }
 
@@ -108,7 +108,7 @@ extension FieldAssistant {
     func updateIndicator() {
         guard let current, NSWorkspace.shared.frontmostApplication?.processIdentifier == current.identity.pid,
               let visible = AX.visibleFrame(current.identity.element) else { return indicator.hide() }
-        let state: WorkingIndicator.State = grammarReleasedRevision != current.revision ? .working
+        let state: WorkingIndicator.State = grammarAnsweredRevision != current.revision || (assist != nil && redWaiting != 0) ? .working
             : placedSuggestions.contains { !$0.suggestion.isImprovement } ? .suggestions
             : placedSuggestions.isEmpty ? .clean : .improvements
         indicator.show(state, in: visible)
@@ -119,7 +119,7 @@ extension FieldAssistant {
     private func recordIndicator(_ state: WorkingIndicator.State, _ current: TextSnapshot) {
         let sameFocus = tracker?.focusedElement.map { CFEqual($0, current.identity.element) } ?? false
         let counts = tracker?.counts ?? [:]
-        let line = "app=\(bundleID ?? "none") state=\(state) rev=\(current.revision) released=\(grammarReleasedRevision ?? -1) "
+        let line = "app=\(bundleID ?? "none") state=\(state) rev=\(current.revision) grammar_answered=\(grammarAnsweredRevision ?? -1) "
             + "value_len=\(current.utf16Length) same_focus=\(sameFocus) value_events=\(counts[.valueChanged] ?? 0) "
             + "selection_events=\(counts[.selectionChanged] ?? 0) focus_events=\(counts[.focusChanged] ?? 0)"
         guard line != indicatorTrace.last else { return }
@@ -174,12 +174,13 @@ extension FieldAssistant {
 
     /// Numbers only, never text: one line per answered revision, the whole list rewritten like the indicator trace.
     func recordLatency(_ result: AssistResult) {
-        guard diagnosticFiles.enabled else { return }
+        guard diagnosticFiles.enabled, result.correlation.requestId != 0 else { return }
         let revision = Int(result.revision)
         let record = LatencyRecord(
             revision: revision, editToRedMs: editToRedMs[revision],
-            editToAIMs: editStartTimes[revision].map { Self.milliseconds(since: $0) }, providerMs: Int(result.providerMs),
-            sentencesSent: Int(result.sentencesSent), sentencesReused: 0)
+            editToAIMs: (editStartTimes[Int(result.sentForRevision)] ?? editStartTimes[revision]).map { Self.milliseconds(since: $0) },
+            providerMs: Int(result.providerMs),
+            sentencesSent: Int(result.sentencesSent), sentencesReused: Int(result.sentencesReused))
         let file = diagnosticFiles.url(.latencyTrace)
         // Loaded once so a baseline collected across restarts is not wiped by the first result of a launch.
         let earlier = latencyTrace ?? ((try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])

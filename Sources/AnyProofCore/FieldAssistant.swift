@@ -5,8 +5,6 @@ import WaCore
 private let messagingIdleMs: UInt32 = 1_000
 private let typingDebounceMs: UInt32 = 500
 private let analysedSnapshotsKept = 50
-/// Longest wait for the AI before grammar fixes show on their own (covers the 1 s messaging idle plus generation).
-private let grammarWaitSeconds = 4.0
 private let textRoles: Set<String> = ["AXTextArea", "AXTextField", "AXComboBox"]
 
 /// One underlined suggestion in the current snapshot.
@@ -57,6 +55,8 @@ final class FieldAssistant {
     var keyRejected = false
     var dismissed: Set<String> = []
     var cardSuggestion: ShownSuggestion?
+    /// The grammar fixes in the open list, which AI rewrites must not replace while it is read.
+    var listedGrammarFixes: [Diagnostic] = []
     var cardAnchor: CGRect?
     /// Each drawn suggestion's line rects (Quartz), refreshed on every redraw, for hover hit-testing.
     var placedSuggestions: [(suggestion: ShownSuggestion, rects: [CGRect])] = []
@@ -73,17 +73,17 @@ final class FieldAssistant {
     var redrawingForFreshResult = false
     /// The last Accept's result code (an identifier, never text), shown in the menu so a refused Accept is visible.
     var lastAcceptOutcome: String?
-    /// The revision whose grammar fixes may show: once the AI has answered for it, or after `grammarWaitSeconds`.
-    var grammarReleasedRevision: Int?
-    /// The revision the AI has actually answered; blue waits for this, never for the grammar timeout.
-    var redAnsweredRevision: Int?
-    /// The revision the blue layer has answered, so a field left before blue arrived is not cached as finished.
-    var improveAnsweredRevision: Int?
-    /// The edited sentence(s), whose grammar fixes wait for the AI; nil holds the whole field (a field just focused).
-    var heldRange: Range<Int>?
+    /// The revision grammar has answered for; the indicator spins until it has.
+    var grammarAnsweredRevision: Int?
+    /// UTF-16 spans of the sentences the red AI has answered for the current revision; blue shows only inside them.
+    var redAnswered: [Range<Int>] = []
+    /// Sentences the red AI still owes an answer for in the current revision; nil until the first result.
+    var redWaiting: Int?
+    /// Sentences the blue layer still owes an answer for in the current revision; nil until the first result.
+    var blueWaiting: Int?
     /// Finished results per field, in memory only; reused when the field comes back with exactly the same text.
     var resultCache: [(element: AXUIElement, text: String, ai: [ShownSuggestion], grammar: [ShownSuggestion],
-                               improve: [ShownSuggestion], held: Range<Int>?, complete: Bool)] = []
+                               improve: [ShownSuggestion], complete: Bool)] = []
     /// Sentences accepted from the AI, per text box, in memory only: neither AI layer suggests on them again.
     var acceptedSentences: [(element: AXUIElement, sentences: Set<String>)] = []
 
@@ -196,7 +196,7 @@ final class FieldAssistant {
         guard let element, let bundleID, let provider else { return submit() }
         let messaging = KeySynth.messagingBundles.contains(bundleID)
         let config = AssistConfig(fieldId: "field", task: .sentenceSuggest, timeoutMs: 30_000,
-                                  debounceMs: messaging ? messagingIdleMs : typingDebounceMs, resendPolicy: .reRequestUnchanged,
+                                  debounceMs: messaging ? messagingIdleMs : typingDebounceMs,
                                   // shortcut: fixed daily caps, upgrade to a setting if people reach them.
                                   budget: AssistBudget(dailyRequestCap: 2_000, maxInputChars: 2_000, maxOutputTokens: 512, dailyTokenBudget: 2_000_000),
                                   completeOnIdle: messaging, technicalProfile: settings.isTechnical(element),
@@ -262,21 +262,18 @@ final class FieldAssistant {
             aiSuggestions = carried(aiSuggestions, from: previous.text, to: fresh.text)
             grammarSuggestions = carried(grammarSuggestions, from: previous.text, to: fresh.text)
             improvementSuggestions = carried(improvementSuggestions, from: previous.text, to: fresh.text)
-            let changed = TextChangeShift.changedRange(from: previous.text, to: fresh.text)
-            let units = Array(fresh.text.utf16)
-            heldRange = SentenceFixMerger.sentenceRange(containing: changed.lowerBound, in: units).lowerBound
-                ..< max(changed.upperBound, SentenceFixMerger.sentenceRange(containing: changed.upperBound, in: units).upperBound)
         } else if let cached = resultCache.first(where: { CFEqual($0.element, fresh.identity.element) && $0.text == fresh.text }) {
             // Same field, same text as when it was left: show what was on screen at once. Finished results need no
             // re-run; a check still running when the field was left (the AI after an Accept) is resumed below.
             aiSuggestions = cached.ai
             grammarSuggestions = cached.grammar
             improvementSuggestions = cached.improve
-            heldRange = cached.held
             if cached.complete {
                 current = fresh
-                grammarReleasedRevision = fresh.revision
-                redAnsweredRevision = fresh.revision
+                grammarAnsweredRevision = fresh.revision
+                redAnswered = [0..<fresh.utf16Length]
+                redWaiting = 0
+                blueWaiting = 0
                 analysed[fresh.revision] = fresh
                 return redraw()
             }
@@ -284,8 +281,11 @@ final class FieldAssistant {
             aiSuggestions = []
             grammarSuggestions = []
             improvementSuggestions = []
-            heldRange = nil
         }
+        grammarAnsweredRevision = nil
+        redAnswered = []
+        redWaiting = nil
+        blueWaiting = nil
         observeWatches(fresh.text, element: fresh.identity.element, byAssistant: replacing)
         current = fresh
         stampEditStart(revision: fresh.revision)
@@ -295,20 +295,12 @@ final class FieldAssistant {
         try? grammar.submit(text: fresh.text, revision: UInt64(fresh.revision))
         try? assist?.submit(text: fresh.text, revision: UInt64(fresh.revision))
         try? improve?.submit(text: fresh.text, revision: UInt64(fresh.revision))
-        guard assist != nil else {
-            grammarReleasedRevision = fresh.revision
-            return
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + grammarWaitSeconds) { [weak self] in
-            guard let self, self.current?.revision == fresh.revision else { return }
-            self.grammarReleasedRevision = fresh.revision
-            self.redraw()
-        }
     }
 
     // MARK: - Results
 
     private func receiveGrammar(_ result: CheckResult) {
+        if Int(result.revision) == current?.revision { grammarAnsweredRevision = Int(result.revision) }
         guard let diagnostics = eligible(result) else { return }
         // A warning with no fix (for example "sentence too long") has nothing to accept, so it is not shown at all.
         // Several fixes in one sentence become one whole-sentence fix, so a single Accept finishes the sentence.
@@ -331,9 +323,8 @@ final class FieldAssistant {
             + result.rejectedProtectedToken
         if let bundleID { counters.add(.guardRejected, bundleID: bundleID, count: Int(guarded)) }
         guard Int(result.revision) == current?.revision else { return }
-        // Any answer, rewrite or not, releases this revision's grammar fixes.
-        grammarReleasedRevision = Int(result.revision)
-        redAnsweredRevision = Int(result.revision)
+        redAnswered = result.answered.map { Int($0.utf16Start)..<Int($0.utf16End) }
+        redWaiting = Int(result.waitingSentences)
         if case .providerFailed(.CredentialUnavailable) = result.outcome, provider.map({ $0.providerId() != "apple-fm" }) == true { keyRejected = true }
         if case .completed = result.outcome,
            let diagnostics = eligible(CheckResult(revision: result.revision, diagnostics: result.diagnostics, rejectedSpans: 0, rejectedEdits: 0)) {
@@ -367,18 +358,21 @@ final class FieldAssistant {
         defer { updateIndicator() }
         placedSuggestions = []
         guard let current, !(grammarSuggestions.isEmpty && aiSuggestions.isEmpty && improvementSuggestions.isEmpty) else { return overlay.hide() }
-        // One step per sentence: grammar waits for the AI, and a sentence the AI rewrites shows only the rewrite.
-        // Misspellings are certain enough to show at once.
-        let released = grammarReleasedRevision == current.revision
+        // A sentence the AI rewrites shows only the rewrite, except while a grammar fix is open on the card or list.
+        let openGrammarFix = card.isShowing ? cardSuggestion.flatMap { $0.isAI ? nil : $0.diagnostic } : nil
+        let heldFor = [openGrammarFix].compactMap { $0 } + (list.isShowing ? listedGrammarFixes : [])
+        let heldAI = OpenCardHold.ai(aiSuggestions.map(\.diagnostic), heldFor: heldFor)
+        let ai = aiSuggestions.filter { heldAI.contains($0.diagnostic) }
         let grammar = grammarSuggestions.filter { fix in
-            released || SentenceFixMerger.isSpelling(fix.diagnostic) || heldRange.map { fix.range.location >= $0.upperBound || fix.range.location + fix.range.length <= $0.lowerBound } ?? false
-        }.filter { fix in
-            !aiSuggestions.contains { $0.range.location < fix.range.location + fix.range.length && fix.range.location < $0.range.location + $0.range.length }
+            !ai.contains { $0.range.location < fix.range.location + fix.range.length && fix.range.location < $0.range.location + $0.range.length }
         }
-        // Blue waits until red has answered, and never shares a sentence with any red suggestion, held or not.
-        let shownBlue = redAnsweredRevision == current.revision ? ImprovementFilter.visible(improvementSuggestions.map(\.diagnostic),
-                                                              red: (aiSuggestions + grammarSuggestions).map(\.diagnostic), in: current.text) : []
-        let blue = improvementSuggestions.filter { shownBlue.contains($0.diagnostic) }
+        // Blue shows only inside sentences red has answered, and never shares a sentence with any red suggestion.
+        let answeredImprovements = improvementSuggestions.filter { suggestion in
+            redAnswered.contains { $0.lowerBound <= suggestion.range.location && suggestion.range.location + suggestion.range.length <= $0.upperBound }
+        }
+        let shownBlue = ImprovementFilter.visible(answeredImprovements.map(\.diagnostic),
+                                                  red: (aiSuggestions + grammarSuggestions).map(\.diagnostic), in: current.text)
+        let blue = answeredImprovements.filter { shownBlue.contains($0.diagnostic) }
         let visible = AX.visibleFrame(current.identity.element)
         func place(_ suggestions: [ShownSuggestion]) -> [(suggestion: ShownSuggestion, rects: [CGRect])] {
             suggestions.compactMap { suggestion in
@@ -393,10 +387,10 @@ final class FieldAssistant {
                 return shown.isEmpty ? nil : (suggestion: suggestion, rects: shown)
             }
         }
-        let placedRed = place(aiSuggestions + grammar), placedBlue = place(blue)
+        let placedRed = place(ai + grammar), placedBlue = place(blue)
         let placed = placedRed + placedBlue
         let gateRejection = gate(current)
-        recordDraw(current, shown: aiSuggestions + grammar + blue, placed: placed, gate: gateRejection)
+        recordDraw(current, shown: ai + grammar + blue, placed: placed, gate: gateRejection)
         guard !placed.flatMap(\.rects).isEmpty, gateRejection == nil else { return hideAll() }
         placedSuggestions = placed
         noteFirstRedPlaced(placed.contains { !$0.suggestion.isImprovement }, revision: current.revision)
