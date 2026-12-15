@@ -17,6 +17,7 @@ final class AppSettings {
     private static let setupCompletedKey = "setupCompleted"
     private static let englishVariantKey = "englishVariant"
     private static let startAtLoginDefaultAppliedKey = "startAtLoginDefaultApplied"
+    private static let diagnosticTracesKey = "diagnosticTraces"
 
     /// The writer's English; until the user picks one, the Mac's language settings decide.
     var englishVariant: EnglishVariant {
@@ -59,6 +60,9 @@ final class AppSettings {
         if let index = all.firstIndex(where: { $0.id == connection.id }) { all[index] = connection } else { all.append(connection) }
         connections = all
     }
+
+    /// Set only by hand with `defaults write`, on a developer's Mac.
+    var diagnosticTraces: Bool { UserDefaults.standard.bool(forKey: Self.diagnosticTracesKey) }
 
     var setupCompleted: Bool {
         get { UserDefaults.standard.bool(forKey: Self.setupCompletedKey) }

@@ -124,8 +124,7 @@ extension FieldAssistant {
             + "selection_events=\(counts[.selectionChanged] ?? 0) focus_events=\(counts[.focusChanged] ?? 0)"
         guard line != indicatorTrace.last else { return }
         indicatorTrace = Array((indicatorTrace + [line]).suffix(40))
-        try? (indicatorTrace.joined(separator: "\n") + "\n").write(
-            to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("indicator-trace.txt"), atomically: true, encoding: .utf8)
+        diagnosticFiles.write(indicatorTrace.joined(separator: "\n") + "\n", to: .indicatorTrace)
     }
 
     /// One line of numbers and codes, never text, describing the last draw: what was there to show, what could be
@@ -152,8 +151,7 @@ extension FieldAssistant {
             + "field=\(box(AX.frame(snapshot.identity.element))) visible=\(box(AX.visibleFrame(snapshot.identity.element)))\n"
         guard line != lastDrawRecord else { return }
         lastDrawRecord = line
-        try? line.write(to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("last-draw.txt"),
-                        atomically: true, encoding: .utf8)
+        diagnosticFiles.write(line, to: .lastDraw)
     }
 
     func stampEditStart(revision: Int) {
@@ -176,17 +174,18 @@ extension FieldAssistant {
 
     /// Numbers only, never text: one line per answered revision, the whole list rewritten like the indicator trace.
     func recordLatency(_ result: AssistResult) {
+        guard diagnosticFiles.enabled else { return }
         let revision = Int(result.revision)
         let record = LatencyRecord(
             revision: revision, editToRedMs: editToRedMs[revision],
             editToAIMs: editStartTimes[revision].map { Self.milliseconds(since: $0) }, providerMs: Int(result.providerMs),
             sentencesSent: Int(result.sentencesSent), sentencesReused: 0)
-        let file = counters.fileURL.deletingLastPathComponent().appendingPathComponent("latency-trace.txt")
+        let file = diagnosticFiles.url(.latencyTrace)
         // Loaded once so a baseline collected across restarts is not wiped by the first result of a launch.
         let earlier = latencyTrace ?? ((try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
         let kept = Array((earlier + [record.line]).suffix(latencyLinesKept))
         latencyTrace = kept
-        try? (kept.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        diagnosticFiles.write(kept.joined(separator: "\n") + "\n", to: .latencyTrace)
     }
 
     private static func milliseconds(since start: ContinuousClock.Instant) -> Int {

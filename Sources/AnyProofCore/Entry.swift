@@ -23,6 +23,7 @@ public func anyproofMain() {
         let tones = ToneCatalog(fileURL: dataFolder.appendingPathComponent("tones.json"))
         let dictionary = PersonalDictionary(fileURL: dataFolder.appendingPathComponent("dictionary.txt"))
         let assistant = FieldAssistant(settings: settings, counters: counters, provider: nil, tones: tones, dictionary: dictionary)
+        if !assistant.diagnosticFiles.enabled { assistant.diagnosticFiles.removeAll() }
         // The chosen connection when usable, else Claude with a key, else Apple's on-device model.
         let applyModel = {
             let credentials = KeychainCredentialSource()

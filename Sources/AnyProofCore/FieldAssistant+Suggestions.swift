@@ -209,6 +209,7 @@ extension FieldAssistant {
     /// Numbers only, never text: the code, the requested range, what the app actually selected, and how far the
     /// selected text sits from the requested range in the value, so a selection/value offset mismatch can be seen.
     private func recordAcceptFailure(_ code: String, request: ReplaceRequest, element: AXUIElement, bundleID: String) {
+        guard diagnosticFiles.enabled else { return }
         let selected = AX.selectedRange(element)
         let selectedText = AX.string(element, kAXSelectedTextAttribute) ?? ""
         let value = request.snapshot.text as NSString
@@ -228,8 +229,7 @@ extension FieldAssistant {
         let line = "outcome=\(code) app=\(bundleID) loc=\(request.range.location) len=\(request.range.length) "
             + "sel_loc=\(selected?.location ?? -1) sel_len=\(selected?.length ?? -1) selected_text_drift=\(drift) value_len=\(value.length) "
             + "ends_at_line_break=\(endsAtLineBreak) prefix/suffix/delta=\(result)\n"
-        try? line.write(to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("last-accept-failure.txt"),
-                        atomically: true, encoding: .utf8)
+        diagnosticFiles.write(line, to: .lastAcceptFailure)
     }
 
     /// A new field value for every watched sentence; our own replacements move them but never count as the user's edit.

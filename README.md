@@ -80,6 +80,14 @@ swift test
 cd core && cargo test
 ```
 
+For debugging, AnyProof can write numbers-only trace files (indicator states, underline placement, failed
+Accepts and suggestion timing) to `~/Library/Application Support/AnyProof`. They are off by default and never
+hold text. To turn them on, run this and restart AnyProof:
+
+```bash
+defaults write io.github.anyproof.AnyProof diagnosticTraces -bool true
+```
+
 ## Layout
 
 - `core/`: the Rust checking core (`wa_core`): Harper behind a UTF-16 contract, the AI session, and the

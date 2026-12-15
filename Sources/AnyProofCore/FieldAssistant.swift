@@ -27,6 +27,7 @@ struct ShownSuggestion {
 final class FieldAssistant {
     let settings: AppSettings
     let counters: OutcomeCounterStore
+    let diagnosticFiles: DiagnosticFiles
     let tones: ToneCatalog
     let dictionary: PersonalDictionary
     private(set) var provider: AssistProvider?
@@ -90,6 +91,7 @@ final class FieldAssistant {
          dictionary: PersonalDictionary) {
         self.settings = settings
         self.counters = counters
+        diagnosticFiles = DiagnosticFiles(folder: counters.fileURL.deletingLastPathComponent(), enabled: settings.diagnosticTraces)
         self.tones = tones
         self.dictionary = dictionary
         sentenceChecker = GrammarChecker.withVariant(variant: settings.englishVariant)
