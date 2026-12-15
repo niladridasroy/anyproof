@@ -12,6 +12,7 @@ pub mod assist_fixtures;
 pub mod assist_mapping;
 pub mod assist_mock_provider;
 pub mod assist_replay;
+pub mod assist_scheduler;
 pub mod assist_session;
 pub mod diagnostic;
 pub mod edit_validation;
