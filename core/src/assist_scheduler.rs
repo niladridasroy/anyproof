@@ -76,6 +76,7 @@ impl SentenceScheduler {
     pub fn on_text(&mut self, text: &str, idle: bool, now: Instant, revision: u64) -> Decision {
         self.idle = idle;
         let edit_end = edit_end(&self.previous_text, text);
+        let text_utf16: Vec<u16> = text.encode_utf16().collect();
         self.previous_text = text.to_string();
         let sentences = segment_sentences(text);
         let present: HashSet<&str> = sentences.iter().map(|sentence| sentence.text.as_str()).collect();
@@ -92,6 +93,8 @@ impl SentenceScheduler {
         let pending: HashSet<String> =
             self.in_flight.values().flatten().cloned().chain(self.queued.iter().flat_map(checked_texts).map(str::to_string)).collect();
         let eligible: Vec<usize> = self.eligible(&sentences).collect();
+        let held: HashSet<usize> =
+            if idle { HashSet::new() } else { eligible.iter().copied().filter(|&index| being_edited(&sentences[index], edit_end, &text_utf16)).collect() };
         // Never send more text than one request allowed before; an over-long sentence is settled as Clean.
         for &index in &eligible {
             let text = &sentences[index].text;
@@ -109,12 +112,13 @@ impl SentenceScheduler {
                 !self.answers.contains_key(text)
                     && !pending.contains(text)
                     && !self.failed_at.get(text).is_some_and(|failed| now < *failed + self.config.retry_after)
-                    && (idle || !being_edited(&sentences[index], edit_end))
+                    && !held.contains(&index)
                     && chosen.insert(text)
             })
             .collect();
+        let context_candidates: Vec<usize> = eligible.iter().copied().filter(|index| !held.contains(index)).collect();
         for group in self.split_by_size(&sentences, &to_send) {
-            let batch = self.batch_with_context(text, revision, &sentences, &group, &eligible);
+            let batch = self.batch_with_context(text, revision, &sentences, &group, &context_candidates);
             self.queued.push_back(batch);
         }
         decision.send = self.release();
@@ -197,10 +201,10 @@ impl SentenceScheduler {
         groups
     }
 
-    // Context comes only from eligible sentences, so half-typed text is never sent.
-    fn batch_with_context(&mut self, snapshot: &str, revision: u64, sentences: &[Sentence], group: &[usize], eligible: &[usize]) -> Batch {
+    // Context comes only from eligible sentences not being edited, so half-typed text is never sent.
+    fn batch_with_context(&mut self, snapshot: &str, revision: u64, sentences: &[Sentence], group: &[usize], candidates: &[usize]) -> Batch {
         let distance = |index: usize| group.iter().map(|&checked| checked.abs_diff(index)).min().unwrap_or(usize::MAX);
-        let mut context: Vec<usize> = eligible.iter().copied().filter(|index| !group.contains(index)).collect();
+        let mut context: Vec<usize> = candidates.iter().copied().filter(|index| !group.contains(index)).collect();
         context.sort_by_key(|&index| (distance(index), index));
         let mut total: usize = group.iter().map(|&index| sentences[index].text.chars().count()).sum();
         let mut included = group.to_vec();
@@ -243,9 +247,14 @@ fn edit_end(previous: &str, text: &str) -> u32 {
 }
 
 // Each keystroke inside a sentence makes new uncached text, so it waits for a pause; typing its terminator finishes it.
-fn being_edited(sentence: &Sentence, edit_end: u32) -> bool {
-    sentence.utf16_start < edit_end
-        && (edit_end < sentence.utf16_end || (edit_end == sentence.utf16_end && !ends_with_terminator(&sentence.text)))
+// A space typed after an unfinished line is trimmed off the sentence, so that line is still being typed.
+fn being_edited(sentence: &Sentence, edit_end: u32, text_utf16: &[u16]) -> bool {
+    let (start, end) = (sentence.utf16_start, sentence.utf16_end);
+    if start >= edit_end || ends_with_terminator(&sentence.text) && edit_end >= end {
+        return false;
+    }
+    edit_end <= end
+        || String::from_utf16_lossy(&text_utf16[end as usize..edit_end as usize]).chars().all(|gap| gap.is_whitespace() && gap != '\n')
 }
 
 fn checked_texts(batch: &Batch) -> impl Iterator<Item = &str> {
@@ -456,8 +465,22 @@ mod tests {
         answer_all_clean(&mut scheduler, "Thanks\nBest, N", now);
         assert!(scheduler.on_text("Thanks f\nBest, N", false, now, 0).send.is_empty());
         assert!(scheduler.on_text("Thanks fo\nBest, N", false, now, 0).send.is_empty());
-        let decision = scheduler.on_text("Thanks fo\nBest, N", true, now, 0);
-        assert_eq!(checked(&decision.send[0]), ["Thanks fo"]);
+        for typed in ["Thanks fo ", "Thanks fo b", "Thanks fo bar", "Thanks fo bar ", "Thanks fo bar baz "] {
+            assert!(scheduler.on_text(&format!("{typed}\nBest, N"), false, now, 0).send.is_empty(), "sent while typing: {typed:?}");
+        }
+        let decision = scheduler.on_text("Thanks fo bar baz \nBest, N", true, now, 0);
+        assert_eq!(decision.send.len(), 1);
+        assert_eq!(checked(&decision.send[0]), ["Thanks fo bar baz"]);
+        assert!(scheduler.on_text("Thanks fo bar baz \nBest, N", true, now, 0).send.is_empty());
+    }
+
+    #[test]
+    fn a_sentence_being_edited_is_not_sent_as_context() {
+        let now = Instant::now();
+        let mut scheduler = scheduler(config(1_000, false));
+        answer_all_clean(&mut scheduler, "Start here. End here.", now);
+        let decision = scheduler.on_text("One. Start herx. End here.", false, now, 0);
+        assert_eq!(lines(&decision.send[0]), ["One.", "End here."]);
     }
 
     #[test]
