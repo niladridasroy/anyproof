@@ -181,9 +181,12 @@ extension FieldAssistant {
             revision: revision, editToRedMs: editToRedMs[revision],
             editToAIMs: editStartTimes[revision].map { Self.milliseconds(since: $0) }, providerMs: Int(result.providerMs),
             sentencesSent: Int(result.sentencesSent), sentencesReused: 0)
-        latencyTrace = Array((latencyTrace + [record.line]).suffix(latencyLinesKept))
-        try? (latencyTrace.joined(separator: "\n") + "\n").write(
-            to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("latency-trace.txt"), atomically: true, encoding: .utf8)
+        let file = counters.fileURL.deletingLastPathComponent().appendingPathComponent("latency-trace.txt")
+        // Loaded once so a baseline collected across restarts is not wiped by the first result of a launch.
+        let earlier = latencyTrace ?? ((try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
+        let kept = Array((earlier + [record.line]).suffix(latencyLinesKept))
+        latencyTrace = kept
+        try? (kept.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 
     private static func milliseconds(since start: ContinuousClock.Instant) -> Int {

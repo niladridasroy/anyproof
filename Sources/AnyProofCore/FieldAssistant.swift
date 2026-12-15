@@ -66,7 +66,7 @@ final class FieldAssistant {
     var countedImprovements: Set<String> = []
     var lastDrawRecord: String?
     var indicatorTrace: [String] = []
-    var latencyTrace: [String] = []
+    var latencyTrace: [String]?
     var editStartTimes: [Int: ContinuousClock.Instant] = [:]
     var editToRedMs: [Int: Int] = [:]
     var redrawingForFreshResult = false
@@ -332,13 +332,13 @@ final class FieldAssistant {
         // Any answer, rewrite or not, releases this revision's grammar fixes.
         grammarReleasedRevision = Int(result.revision)
         redAnsweredRevision = Int(result.revision)
-        recordLatency(result)
         if case .providerFailed(.CredentialUnavailable) = result.outcome, provider.map({ $0.providerId() != "apple-fm" }) == true { keyRejected = true }
         if case .completed = result.outcome,
            let diagnostics = eligible(CheckResult(revision: result.revision, diagnostics: result.diagnostics, rejectedSpans: 0, rejectedEdits: 0)) {
             aiSuggestions = settledRewrites(sentenceCased(dictionary.keepingDictionaryWords(TokenLikeWordFilter.withoutTokens(withoutAccepted(diagnostics)))), improve: false).map { ShownSuggestion(diagnostic: $0, isAI: true) }.filter { !dismissed.contains($0.dismissKey) }
         }
         redrawForFreshResult()
+        recordLatency(result)
     }
 
     /// Gate and unresolved-range filter for a result on the current revision; nil when it may not be shown.
