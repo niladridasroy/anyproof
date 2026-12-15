@@ -15,6 +15,9 @@ public final class SuggestionCard {
     private let moreButton = FirstMouseButton(title: "", target: nil, action: nil)
     private var menuChoices: [Choice] = []
     private var onChoice: ((Choice) -> Void)?
+    /// Hiding the card closes a menu opened from it, so a hide asked for meanwhile waits until the menu closes.
+    private var menuIsOpen = false
+    private var hideAfterMenu = false
 
     public init() {
         panel = CardPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 72),
@@ -128,7 +131,16 @@ public final class SuggestionCard {
 
     /// The ⋯ menu with the choices that are not Accept or Dismiss.
     private func openMoreMenu() {
-        Self.popUpMenu(menuChoices, from: moreButton) { [weak self] choice in self?.choose(choice) }
+        // The choice belongs to the suggestion whose menu this is, even if the card was redrawn meanwhile.
+        let handler = onChoice
+        menuIsOpen = true
+        Self.popUpMenu(menuChoices, from: moreButton) { [weak self] choice in
+            self?.menuIsOpen = false
+            self?.hide()
+            handler?(choice)
+        }
+        menuIsOpen = false
+        if hideAfterMenu { hide() }
     }
 
     /// The card's frame in Cocoa screen coordinates.
@@ -154,6 +166,8 @@ public final class SuggestionCard {
 
     public func hide() {
         guard isShowing else { return }
+        hideAfterMenu = menuIsOpen
+        if menuIsOpen { return }
         panel.orderOut(nil)
         isShowing = false
         onChoice = nil
