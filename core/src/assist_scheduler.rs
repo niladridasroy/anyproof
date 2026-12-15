@@ -17,6 +17,8 @@ pub struct Batch {
     pub request_id: u64,
     pub lines: Vec<Sentence>,
     pub checked: Vec<usize>,
+    // A queued batch is released after the text has moved on; its offsets belong to this text.
+    pub snapshot: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +33,7 @@ pub struct SchedulerConfig {
 pub struct Decision {
     pub send: Vec<Batch>,
     pub cancel: Vec<u64>,
+    pub skipped_over_input_cap: u32,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -81,9 +84,18 @@ impl SentenceScheduler {
         self.queued.retain(|batch| checked_texts(batch).any(|text| present.contains(text)));
         let pending: HashSet<String> =
             self.in_flight.values().flatten().cloned().chain(self.queued.iter().flat_map(checked_texts).map(str::to_string)).collect();
+        let eligible: Vec<usize> = self.eligible(&sentences).collect();
+        // Never send more text than one request allowed before; an over-long sentence is settled as Clean.
+        for &index in &eligible {
+            let text = &sentences[index].text;
+            if text.chars().count() > self.config.max_input_chars as usize && !self.answers.contains_key(text) {
+                self.answers.insert(text.clone(), SentenceAnswer::Clean);
+                decision.skipped_over_input_cap += 1;
+            }
+        }
         let mut chosen = HashSet::new();
-        let to_send: Vec<usize> = self
-            .eligible(&sentences)
+        let to_send: Vec<usize> = eligible
+            .into_iter()
             .filter(|&index| {
                 let text = sentences[index].text.as_str();
                 !self.answers.contains_key(text)
@@ -93,7 +105,7 @@ impl SentenceScheduler {
             })
             .collect();
         for group in self.split_by_size(&sentences, &to_send) {
-            let batch = self.batch_with_context(&sentences, &group);
+            let batch = self.batch_with_context(text, &sentences, &group);
             self.queued.push_back(batch);
         }
         decision.send = self.release();
@@ -106,14 +118,14 @@ impl SentenceScheduler {
             self.answers.insert(text, answer);
         }
         self.in_flight.remove(&request_id);
-        Decision { send: self.release(), cancel: Vec::new() }
+        Decision { send: self.release(), ..Decision::default() }
     }
 
     pub fn on_failure(&mut self, request_id: u64, now: Instant) -> Decision {
         for text in self.in_flight.remove(&request_id).unwrap_or_default() {
             self.failed_at.insert(text, now);
         }
-        Decision { send: self.release(), cancel: Vec::new() }
+        Decision { send: self.release(), ..Decision::default() }
     }
 
     pub fn compose(&self, text: &str) -> Composed {
@@ -170,7 +182,7 @@ impl SentenceScheduler {
         groups
     }
 
-    fn batch_with_context(&mut self, sentences: &[Sentence], group: &[usize]) -> Batch {
+    fn batch_with_context(&mut self, snapshot: &str, sentences: &[Sentence], group: &[usize]) -> Batch {
         let distance = |index: usize| group.iter().map(|&checked| checked.abs_diff(index)).min().unwrap_or(usize::MAX);
         let mut context: Vec<usize> = (0..sentences.len()).filter(|index| !group.contains(index)).collect();
         context.sort_by_key(|&index| (distance(index), index));
@@ -186,6 +198,7 @@ impl SentenceScheduler {
         included.sort_unstable();
         Batch {
             request_id: (self.next_request_id)(),
+            snapshot: snapshot.to_string(),
             lines: included.iter().map(|&index| sentences[index].clone()).collect(),
             checked: group.iter().map(|checked| included.binary_search(checked).expect("checked sentence is included")).collect(),
         }
@@ -328,12 +341,27 @@ mod tests {
         let now = Instant::now();
         let text: Vec<String> = (1..=20).map(|number| format!("Sentence {number:02}.")).collect();
         let mut scheduler = scheduler(config(60, true));
-        let decision = scheduler.on_text(&text.join(" "), false, now);
+        let paste = text.join(" ");
+        let decision = scheduler.on_text(&paste, false, now);
         assert_eq!(decision.send.len(), 3);
         assert!(decision.send.iter().all(|batch| batch.checked.len() == 5));
         let released = scheduler.on_answer(decision.send[0].request_id, Vec::new());
         assert_eq!(released.send.len(), 1);
         assert_eq!(checked(&released.send[0]), &text[15..]);
+        assert_eq!(released.send[0].snapshot, paste);
+    }
+
+    #[test]
+    fn an_over_long_sentence_is_never_sent_and_is_counted() {
+        let now = Instant::now();
+        let mut scheduler = scheduler(config(20, true));
+        let text = "This sentence is far too long to send.";
+        let decision = scheduler.on_text(text, false, now);
+        assert_eq!(decision.skipped_over_input_cap, 1);
+        assert!(decision.send.is_empty());
+        assert_eq!(scheduler.compose(text).waiting, 0);
+        let again = scheduler.on_text(text, false, now);
+        assert_eq!(again, Decision::default());
     }
 
     #[test]
