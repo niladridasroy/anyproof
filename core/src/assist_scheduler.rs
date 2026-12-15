@@ -100,7 +100,8 @@ impl SentenceScheduler {
         }
         let mut chosen = HashSet::new();
         let to_send: Vec<usize> = eligible
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|&index| {
                 let text = sentences[index].text.as_str();
                 !self.answers.contains_key(text)
@@ -111,7 +112,7 @@ impl SentenceScheduler {
             })
             .collect();
         for group in self.split_by_size(&sentences, &to_send) {
-            let batch = self.batch_with_context(text, &sentences, &group);
+            let batch = self.batch_with_context(text, &sentences, &group, &eligible);
             self.queued.push_back(batch);
         }
         decision.send = self.release();
@@ -194,9 +195,10 @@ impl SentenceScheduler {
         groups
     }
 
-    fn batch_with_context(&mut self, snapshot: &str, sentences: &[Sentence], group: &[usize]) -> Batch {
+    // Context comes only from eligible sentences, so half-typed text is never sent.
+    fn batch_with_context(&mut self, snapshot: &str, sentences: &[Sentence], group: &[usize], eligible: &[usize]) -> Batch {
         let distance = |index: usize| group.iter().map(|&checked| checked.abs_diff(index)).min().unwrap_or(usize::MAX);
-        let mut context: Vec<usize> = (0..sentences.len()).filter(|index| !group.contains(index)).collect();
+        let mut context: Vec<usize> = eligible.iter().copied().filter(|index| !group.contains(index)).collect();
         context.sort_by_key(|&index| (distance(index), index));
         let mut total: usize = group.iter().map(|&index| sentences[index].text.chars().count()).sum();
         let mut included = group.to_vec();
@@ -462,6 +464,15 @@ mod tests {
         answer_all_clean(&mut scheduler, "Start here.", now);
         let decision = scheduler.on_text("One. Two. Thr Start here.", false, now);
         assert_eq!(checked(&decision.send[0]), ["One.", "Two."]);
+    }
+
+    #[test]
+    fn context_excludes_the_unfinished_fragment() {
+        let now = Instant::now();
+        let mut scheduler = scheduler(config(1_000, true));
+        answer_all_clean(&mut scheduler, "Start here.", now);
+        let decision = scheduler.on_text("Start here. We was happy. And the", false, now);
+        assert_eq!(lines(&decision.send[0]), ["Start here.", "We was happy."]);
     }
 
     #[test]
