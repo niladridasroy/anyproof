@@ -195,7 +195,7 @@ fn a_failed_sentence_is_not_resent_before_the_backoff_and_the_failure_is_deliver
     session.submit("We was happy.".into(), 1).unwrap();
     let failed = wait_for(&inbox, from_a_request);
     assert_eq!(failed.outcome, AssistOutcome::ProviderFailed { error: ProviderError::CredentialUnavailable });
-    assert_eq!(failed.waiting_sentences, 1);
+    assert_eq!(failed.waiting_sentences, 0);
     session.submit("We was happy. And".into(), 2).unwrap();
     thread::sleep(Duration::from_millis(50));
     assert_eq!(session.counts().requests, 1, "not resent within the backoff");

@@ -298,8 +298,8 @@ final class FieldAssistant {
     // MARK: - Results
 
     private func receiveGrammar(_ result: CheckResult) {
+        if Int(result.revision) == current?.revision { grammarAnsweredRevision = Int(result.revision) }
         guard let diagnostics = eligible(result) else { return }
-        grammarAnsweredRevision = Int(result.revision)
         // A warning with no fix (for example "sentence too long") has nothing to accept, so it is not shown at all.
         // Several fixes in one sentence become one whole-sentence fix, so a single Accept finishes the sentence.
         let text = current?.text ?? ""

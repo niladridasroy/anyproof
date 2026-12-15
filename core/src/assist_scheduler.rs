@@ -133,7 +133,13 @@ impl SentenceScheduler {
         let mut composed = Composed::default();
         for sentence in self.eligible(&sentences).map(|index| &sentences[index]) {
             let Some(answer) = self.answers.get(&sentence.text) else {
-                composed.waiting += 1;
+                // A failed sentence is not being checked until the backoff ends and it is sent again.
+                let failed_and_idle = self.failed_at.contains_key(&sentence.text)
+                    && !self.in_flight.values().flatten().any(|text| *text == sentence.text)
+                    && !self.queued.iter().flat_map(checked_texts).any(|text| text == sentence.text);
+                if !failed_and_idle {
+                    composed.waiting += 1;
+                }
                 continue;
             };
             composed.reused += 1;
@@ -372,6 +378,19 @@ mod tests {
         scheduler.on_failure(request_id, now);
         assert!(scheduler.on_text("We was happy.", false, now + 9 * SECOND).send.is_empty());
         assert_eq!(scheduler.on_text("We was happy.", false, now + 10 * SECOND).send.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_sentence_is_not_waiting_until_it_is_resent() {
+        let now = Instant::now();
+        let mut scheduler = scheduler(config(1_000, true));
+        let text = "We was happy.";
+        let request_id = scheduler.on_text(text, false, now).send[0].request_id;
+        assert_eq!(scheduler.compose(text).waiting, 1);
+        scheduler.on_failure(request_id, now);
+        assert_eq!(scheduler.compose(text).waiting, 0);
+        assert_eq!(scheduler.on_text(text, false, now + 10 * SECOND).send.len(), 1);
+        assert_eq!(scheduler.compose(text).waiting, 1);
     }
 
     #[test]
