@@ -160,6 +160,8 @@ pub struct AssistResult {
     pub waiting_sentences: u32,
     /// Sentences answered from the cache rather than this result's request.
     pub sentences_reused: u32,
+    /// The revision whose text built this result's request; 0 for a result delivered at a submit or a pause.
+    pub sent_for_revision: u64,
 }
 
 /// Instructions shared by every provider so results are comparable across providers.

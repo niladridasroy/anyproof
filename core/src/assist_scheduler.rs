@@ -19,6 +19,8 @@ pub struct Batch {
     pub checked: Vec<usize>,
     // A queued batch is released after the text has moved on; its offsets belong to this text.
     pub snapshot: String,
+    /// The revision of the text that built it.
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -71,7 +73,7 @@ impl SentenceScheduler {
         }
     }
 
-    pub fn on_text(&mut self, text: &str, idle: bool, now: Instant) -> Decision {
+    pub fn on_text(&mut self, text: &str, idle: bool, now: Instant, revision: u64) -> Decision {
         self.idle = idle;
         let edit_end = edit_end(&self.previous_text, text);
         self.previous_text = text.to_string();
@@ -112,7 +114,7 @@ impl SentenceScheduler {
             })
             .collect();
         for group in self.split_by_size(&sentences, &to_send) {
-            let batch = self.batch_with_context(text, &sentences, &group, &eligible);
+            let batch = self.batch_with_context(text, revision, &sentences, &group, &eligible);
             self.queued.push_back(batch);
         }
         decision.send = self.release();
@@ -196,7 +198,7 @@ impl SentenceScheduler {
     }
 
     // Context comes only from eligible sentences, so half-typed text is never sent.
-    fn batch_with_context(&mut self, snapshot: &str, sentences: &[Sentence], group: &[usize], eligible: &[usize]) -> Batch {
+    fn batch_with_context(&mut self, snapshot: &str, revision: u64, sentences: &[Sentence], group: &[usize], eligible: &[usize]) -> Batch {
         let distance = |index: usize| group.iter().map(|&checked| checked.abs_diff(index)).min().unwrap_or(usize::MAX);
         let mut context: Vec<usize> = eligible.iter().copied().filter(|index| !group.contains(index)).collect();
         context.sort_by_key(|&index| (distance(index), index));
@@ -213,6 +215,7 @@ impl SentenceScheduler {
         Batch {
             request_id: (self.next_request_id)(),
             snapshot: snapshot.to_string(),
+            revision,
             lines: included.iter().map(|&index| sentences[index].clone()).collect(),
             checked: group.iter().map(|checked| included.binary_search(checked).expect("checked sentence is included")).collect(),
         }
@@ -282,7 +285,7 @@ mod tests {
     #[test]
     fn a_finished_sentence_is_sent_at_once() {
         let mut scheduler = scheduler(config(1_000, true));
-        let decision = scheduler.on_text("We was happy. And", false, Instant::now());
+        let decision = scheduler.on_text("We was happy. And", false, Instant::now(), 0);
         assert_eq!(decision.send.len(), 1);
         assert_eq!(checked(&decision.send[0]), ["We was happy."]);
     }
@@ -291,21 +294,21 @@ mod tests {
     fn an_unfinished_sentence_is_sent_only_when_idle_in_messaging() {
         let now = Instant::now();
         let mut messaging = scheduler(config(1_000, true));
-        assert!(messaging.on_text("We was happy", false, now).send.is_empty());
-        let decision = messaging.on_text("We was happy", true, now);
+        assert!(messaging.on_text("We was happy", false, now, 0).send.is_empty());
+        let decision = messaging.on_text("We was happy", true, now, 0);
         assert_eq!(checked(&decision.send[0]), ["We was happy"]);
         let mut document = scheduler(config(1_000, false));
-        assert!(document.on_text("We was happy", true, now).send.is_empty());
+        assert!(document.on_text("We was happy", true, now, 0).send.is_empty());
     }
 
     #[test]
     fn an_unchanged_sentence_is_not_sent_again() {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
-        let request_id = scheduler.on_text("We was happy.", false, now).send[0].request_id;
-        assert_eq!(scheduler.on_text("We was happy.", false, now), Decision::default());
+        let request_id = scheduler.on_text("We was happy.", false, now, 0).send[0].request_id;
+        assert_eq!(scheduler.on_text("We was happy.", false, now, 0), Decision::default());
         scheduler.on_answer(request_id, vec![rewrite("We was happy.", "We were happy.")]);
-        assert_eq!(scheduler.on_text("We was happy.", false, now), Decision::default());
+        assert_eq!(scheduler.on_text("We was happy.", false, now, 0), Decision::default());
         let composed = scheduler.compose("We was happy.");
         assert_eq!((composed.waiting, composed.reused), (0, 1));
     }
@@ -314,9 +317,9 @@ mod tests {
     fn new_sentences_go_out_together_with_the_rest_as_context() {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
-        let request_id = scheduler.on_text("A.", false, now).send[0].request_id;
+        let request_id = scheduler.on_text("A.", false, now, 0).send[0].request_id;
         scheduler.on_answer(request_id, vec![("A.".to_string(), SentenceAnswer::Clean)]);
-        let decision = scheduler.on_text("A. B. C.", false, now);
+        let decision = scheduler.on_text("A. B. C.", false, now, 0);
         assert_eq!(decision.send.len(), 1);
         assert_eq!(checked(&decision.send[0]), ["B.", "C."]);
         assert_eq!(lines(&decision.send[0]), ["A.", "B.", "C."]);
@@ -326,10 +329,10 @@ mod tests {
     fn typing_in_another_sentence_does_not_cancel() {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
-        scheduler.on_text("A. B.", false, now);
-        let decision = scheduler.on_text("A. B. C", false, now);
+        scheduler.on_text("A. B.", false, now, 0);
+        let decision = scheduler.on_text("A. B. C", false, now, 0);
         assert!(decision.cancel.is_empty());
-        let decision = scheduler.on_text("A. B. Cee.", false, now);
+        let decision = scheduler.on_text("A. B. Cee.", false, now, 0);
         assert!(decision.cancel.is_empty());
         assert_eq!(checked(&decision.send[0]), ["Cee."]);
     }
@@ -338,16 +341,16 @@ mod tests {
     fn deleting_the_sentence_cancels_its_request() {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
-        let request_id = scheduler.on_text("We was happy.", false, now).send[0].request_id;
-        assert_eq!(scheduler.on_text("", false, now).cancel, [request_id]);
+        let request_id = scheduler.on_text("We was happy.", false, now, 0).send[0].request_id;
+        assert_eq!(scheduler.on_text("", false, now, 0).cancel, [request_id]);
     }
 
     #[test]
     fn an_answer_for_a_sentence_edited_meanwhile_is_cached_but_not_shown() {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
-        let request_id = scheduler.on_text("We was happy.", false, now).send[0].request_id;
-        scheduler.on_text("We were happy.", false, now);
+        let request_id = scheduler.on_text("We was happy.", false, now, 0).send[0].request_id;
+        scheduler.on_text("We were happy.", false, now, 0);
         scheduler.on_answer(request_id, vec![rewrite("We was happy.", "We were happy.")]);
         assert!(scheduler.compose("We were happy.").diagnostics.is_empty());
         assert_eq!(scheduler.compose("We was happy.").diagnostics.len(), 1);
@@ -358,7 +361,7 @@ mod tests {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
         let text = "We was happy. We was happy.";
-        let decision = scheduler.on_text(text, false, now);
+        let decision = scheduler.on_text(text, false, now, 0);
         assert_eq!(checked(&decision.send[0]), ["We was happy."]);
         scheduler.on_answer(decision.send[0].request_id, vec![rewrite("We was happy.", "We were happy.")]);
         let spans: Vec<(u32, u32)> =
@@ -372,7 +375,7 @@ mod tests {
         let text: Vec<String> = (1..=20).map(|number| format!("Sentence {number:02}.")).collect();
         let mut scheduler = scheduler(config(60, true));
         let paste = text.join(" ");
-        let decision = scheduler.on_text(&paste, false, now);
+        let decision = scheduler.on_text(&paste, false, now, 0);
         assert_eq!(decision.send.len(), 3);
         assert!(decision.send.iter().all(|batch| batch.checked.len() == 5));
         let released = scheduler.on_answer(decision.send[0].request_id, Vec::new());
@@ -386,11 +389,11 @@ mod tests {
         let now = Instant::now();
         let mut scheduler = scheduler(config(20, true));
         let text = "This sentence is far too long to send.";
-        let decision = scheduler.on_text(text, false, now);
+        let decision = scheduler.on_text(text, false, now, 0);
         assert_eq!(decision.skipped_over_input_cap, 1);
         assert!(decision.send.is_empty());
         assert_eq!(scheduler.compose(text).waiting, 0);
-        let again = scheduler.on_text(text, false, now);
+        let again = scheduler.on_text(text, false, now, 0);
         assert_eq!(again, Decision::default());
     }
 
@@ -398,10 +401,10 @@ mod tests {
     fn a_failed_sentence_waits_for_the_backoff() {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
-        let request_id = scheduler.on_text("We was happy.", false, now).send[0].request_id;
+        let request_id = scheduler.on_text("We was happy.", false, now, 0).send[0].request_id;
         scheduler.on_failure(request_id, now);
-        assert!(scheduler.on_text("We was happy.", false, now + 9 * SECOND).send.is_empty());
-        assert_eq!(scheduler.on_text("We was happy.", false, now + 10 * SECOND).send.len(), 1);
+        assert!(scheduler.on_text("We was happy.", false, now + 9 * SECOND, 0).send.is_empty());
+        assert_eq!(scheduler.on_text("We was happy.", false, now + 10 * SECOND, 0).send.len(), 1);
     }
 
     #[test]
@@ -409,16 +412,16 @@ mod tests {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
         let text = "We was happy.";
-        let request_id = scheduler.on_text(text, false, now).send[0].request_id;
+        let request_id = scheduler.on_text(text, false, now, 0).send[0].request_id;
         assert_eq!(scheduler.compose(text).waiting, 1);
         scheduler.on_failure(request_id, now);
         assert_eq!(scheduler.compose(text).waiting, 0);
-        assert_eq!(scheduler.on_text(text, false, now + 10 * SECOND).send.len(), 1);
+        assert_eq!(scheduler.on_text(text, false, now + 10 * SECOND, 0).send.len(), 1);
         assert_eq!(scheduler.compose(text).waiting, 1);
     }
 
     fn answer_all_clean(scheduler: &mut SentenceScheduler, text: &str, now: Instant) {
-        for batch in scheduler.on_text(text, true, now).send {
+        for batch in scheduler.on_text(text, true, now, 0).send {
             let answers = checked(&batch).into_iter().map(|text| (text.to_string(), SentenceAnswer::Clean)).collect();
             scheduler.on_answer(batch.request_id, answers);
         }
@@ -430,9 +433,9 @@ mod tests {
         let mut scheduler = scheduler(config(1_000, false));
         answer_all_clean(&mut scheduler, "Start here. We was happy. End here.", now);
         for edited in ["Start here. We was v happy. End here.", "Start here. We was ve happy. End here.", "Start here. We was very happy. End here."] {
-            assert!(scheduler.on_text(edited, false, now).send.is_empty(), "sent while typing: {edited}");
+            assert!(scheduler.on_text(edited, false, now, 0).send.is_empty(), "sent while typing: {edited}");
         }
-        let decision = scheduler.on_text("Start here. We was very happy. End here.", true, now);
+        let decision = scheduler.on_text("Start here. We was very happy. End here.", true, now, 0);
         assert_eq!(checked(&decision.send[0]), ["We was very happy."]);
     }
 
@@ -441,8 +444,8 @@ mod tests {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, false));
         answer_all_clean(&mut scheduler, "Start here. End here.", now);
-        assert!(scheduler.on_text("Start here. We was happy End here.", false, now).send.is_empty());
-        let decision = scheduler.on_text("Start here. We was happy. End here.", false, now);
+        assert!(scheduler.on_text("Start here. We was happy End here.", false, now, 0).send.is_empty());
+        let decision = scheduler.on_text("Start here. We was happy. End here.", false, now, 0);
         assert_eq!(checked(&decision.send[0]), ["We was happy."]);
     }
 
@@ -451,9 +454,9 @@ mod tests {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, false));
         answer_all_clean(&mut scheduler, "Thanks\nBest, N", now);
-        assert!(scheduler.on_text("Thanks f\nBest, N", false, now).send.is_empty());
-        assert!(scheduler.on_text("Thanks fo\nBest, N", false, now).send.is_empty());
-        let decision = scheduler.on_text("Thanks fo\nBest, N", true, now);
+        assert!(scheduler.on_text("Thanks f\nBest, N", false, now, 0).send.is_empty());
+        assert!(scheduler.on_text("Thanks fo\nBest, N", false, now, 0).send.is_empty());
+        let decision = scheduler.on_text("Thanks fo\nBest, N", true, now, 0);
         assert_eq!(checked(&decision.send[0]), ["Thanks fo"]);
     }
 
@@ -462,7 +465,7 @@ mod tests {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, false));
         answer_all_clean(&mut scheduler, "Start here.", now);
-        let decision = scheduler.on_text("One. Two. Thr Start here.", false, now);
+        let decision = scheduler.on_text("One. Two. Thr Start here.", false, now, 0);
         assert_eq!(checked(&decision.send[0]), ["One.", "Two."]);
     }
 
@@ -471,7 +474,7 @@ mod tests {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
         answer_all_clean(&mut scheduler, "Start here.", now);
-        let decision = scheduler.on_text("Start here. We was happy. And the", false, now);
+        let decision = scheduler.on_text("Start here. We was happy. And the", false, now, 0);
         assert_eq!(lines(&decision.send[0]), ["Start here.", "We was happy."]);
     }
 
@@ -479,7 +482,7 @@ mod tests {
     fn compose_places_rewrites_at_current_offsets() {
         let now = Instant::now();
         let mut scheduler = scheduler(config(1_000, true));
-        let request_id = scheduler.on_text("We was happy.", false, now).send[0].request_id;
+        let request_id = scheduler.on_text("We was happy.", false, now, 0).send[0].request_id;
         scheduler.on_answer(request_id, vec![rewrite("We was happy.", "We were happy.")]);
         let composed = scheduler.compose("Hi. We was happy.");
         let diagnostic = &composed.diagnostics[0];

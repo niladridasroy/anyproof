@@ -244,6 +244,19 @@ fn the_result_reports_answered_spans_and_waiting_sentences() {
 }
 
 #[test]
+fn a_request_result_counts_only_earlier_answers_as_reused_and_names_its_revision() {
+    let (session, inbox, _) = start(0, MockBehaviour::Normal, config(1_000, 200));
+    session.submit("We was happy.".into(), 1).unwrap();
+    let first = wait_for(&inbox, from_a_request);
+    assert_eq!(first.sentences_reused, 0);
+    session.submit("We was happy. They was sad.".into(), 2).unwrap();
+    let second = wait_for(&inbox, |result| result.revision == 2 && from_a_request(result));
+    assert_eq!(second.sentences_reused, 1);
+    assert_eq!((first.sent_for_revision, second.sent_for_revision), (1, 2));
+    assert_eq!(wait_for(&inbox, |result| result.revision == 2 && !from_a_request(result)).sent_for_revision, 0);
+}
+
+#[test]
 fn late_result_after_cancel_is_ignored() {
     let (session, inbox, provider) = start(200, MockBehaviour::IgnoreCancel, config(5_000, 200));
     session.submit(TEXT_ONE.into(), 1).unwrap();

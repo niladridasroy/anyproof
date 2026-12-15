@@ -2136,7 +2136,8 @@ public struct AssistConfig: Equatable, Hashable {
     public var task: AssistTask
     public var timeoutMs: UInt32
     /**
-     * Messaging composers only: idle time before the unfinished last sentence counts as complete.
+     * Idle time after the last edit before a sentence being edited is sent, and in messaging composers the
+     * unfinished last sentence too.
      */
     public var debounceMs: UInt32
     public var budget: AssistBudget
@@ -2163,7 +2164,8 @@ public struct AssistConfig: Equatable, Hashable {
     // declare one manually.
     public init(fieldId: String, task: AssistTask, timeoutMs: UInt32, 
         /**
-         * Messaging composers only: idle time before the unfinished last sentence counts as complete.
+         * Idle time after the last edit before a sentence being edited is sent, and in messaging composers the
+         * unfinished last sentence too.
          */debounceMs: UInt32, budget: AssistBudget, 
         /**
          * Messaging composers: after `debounce_ms` with no edit (the host resubmits on a selection change), the
@@ -2647,6 +2649,10 @@ public struct AssistResult: Equatable, Hashable {
      * Sentences answered from the cache rather than this result's request.
      */
     public var sentencesReused: UInt32
+    /**
+     * The revision whose text built this result's request; 0 for a result delivered at a submit or a pause.
+     */
+    public var sentForRevision: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2665,7 +2671,10 @@ public struct AssistResult: Equatable, Hashable {
          */waitingSentences: UInt32, 
         /**
          * Sentences answered from the cache rather than this result's request.
-         */sentencesReused: UInt32) {
+         */sentencesReused: UInt32, 
+        /**
+         * The revision whose text built this result's request; 0 for a result delivered at a submit or a pause.
+         */sentForRevision: UInt64) {
         self.revision = revision
         self.correlation = correlation
         self.source = source
@@ -2688,6 +2697,7 @@ public struct AssistResult: Equatable, Hashable {
         self.answered = answered
         self.waitingSentences = waitingSentences
         self.sentencesReused = sentencesReused
+        self.sentForRevision = sentForRevision
     }
 
     
@@ -2727,7 +2737,8 @@ public struct FfiConverterTypeAssistResult: FfiConverterRustBuffer {
                 repairAttempted: FfiConverterBool.read(from: &buf), 
                 answered: FfiConverterSequenceTypeAnsweredSpan.read(from: &buf), 
                 waitingSentences: FfiConverterUInt32.read(from: &buf), 
-                sentencesReused: FfiConverterUInt32.read(from: &buf)
+                sentencesReused: FfiConverterUInt32.read(from: &buf), 
+                sentForRevision: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -2754,6 +2765,7 @@ public struct FfiConverterTypeAssistResult: FfiConverterRustBuffer {
         FfiConverterSequenceTypeAnsweredSpan.write(value.answered, into: &buf)
         FfiConverterUInt32.write(value.waitingSentences, into: &buf)
         FfiConverterUInt32.write(value.sentencesReused, into: &buf)
+        FfiConverterUInt64.write(value.sentForRevision, into: &buf)
     }
 }
 

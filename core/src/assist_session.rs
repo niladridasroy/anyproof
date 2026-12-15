@@ -285,6 +285,7 @@ impl Shared {
             answered: Vec::new(),
             waiting_sentences: 0,
             sentences_reused: 0,
+            sent_for_revision: 0,
         }
     }
 
@@ -301,7 +302,7 @@ impl Shared {
     }
 
     fn apply_latest_text(&self, state: &mut State, idle: bool) -> Actions {
-        let decision = state.scheduler.on_text(&state.latest_text, idle, Instant::now());
+        let decision = state.scheduler.on_text(&state.latest_text, idle, Instant::now(), state.latest);
         // Outside messaging a pause changes nothing shown unless it sends, so the host is not redrawn for nothing.
         if idle && !self.config.complete_on_idle && decision.send.is_empty() {
             return state.take(decision);
@@ -351,11 +352,13 @@ impl Shared {
         if state.closed {
             return Actions::default();
         }
+        let answered_here = answers.as_ref().map_or(0, Vec::len) as u32;
         let decision = match answers {
             Some(answers) => state.scheduler.on_answer(request_id, answers),
             None => state.scheduler.on_failure(request_id, Instant::now()),
         };
         Self::compose_latest(state, &mut request_result);
+        request_result.sentences_reused = request_result.sentences_reused.saturating_sub(answered_here);
         state.deliver(request_result);
         state.take(decision)
     }

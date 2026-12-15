@@ -57,7 +57,8 @@ impl Shared {
             }
             if let Err(reason) = state.budget.admit() {
                 state.counts.paused += 1;
-                let paused = self.envelope(0, batch.request_id, String::new(), AssistOutcome::Paused { reason });
+                let mut paused = self.envelope(0, batch.request_id, String::new(), AssistOutcome::Paused { reason });
+                paused.sent_for_revision = batch.revision;
                 let actions = self.finish(&mut state, batch.request_id, paused, None);
                 drop(state);
                 return self.run(actions);
@@ -101,6 +102,7 @@ impl Shared {
             result.tokens_estimated |= spent.2;
             result.repair_attempted = repaired;
             result.sentences_sent = batch.checked.len() as u32;
+            result.sent_for_revision = batch.revision;
             let mut state = self.lock();
             if !state.in_flight.contains_key(&batch.request_id) {
                 state.counts.cancelled += 1;

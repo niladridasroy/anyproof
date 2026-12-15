@@ -178,7 +178,8 @@ extension FieldAssistant {
         let revision = Int(result.revision)
         let record = LatencyRecord(
             revision: revision, editToRedMs: editToRedMs[revision],
-            editToAIMs: editStartTimes[revision].map { Self.milliseconds(since: $0) }, providerMs: Int(result.providerMs),
+            editToAIMs: (editStartTimes[Int(result.sentForRevision)] ?? editStartTimes[revision]).map { Self.milliseconds(since: $0) },
+            providerMs: Int(result.providerMs),
             sentencesSent: Int(result.sentencesSent), sentencesReused: Int(result.sentencesReused))
         let file = diagnosticFiles.url(.latencyTrace)
         // Loaded once so a baseline collected across restarts is not wiped by the first result of a launch.
