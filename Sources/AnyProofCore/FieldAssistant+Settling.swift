@@ -4,6 +4,8 @@ import WaCore
 
 /// Fields whose last finished results are kept in memory, so returning to an unchanged field shows them at once.
 private let cachedFieldsKept = 8
+private let latencyRevisionsKept = 50
+private let latencyLinesKept = 200
 
 /// Result caching, sentence settling and the draw record and corner tick that follow each redraw.
 extension FieldAssistant {
@@ -152,5 +154,33 @@ extension FieldAssistant {
         lastDrawRecord = line
         try? line.write(to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("last-draw.txt"),
                         atomically: true, encoding: .utf8)
+    }
+
+    func stampEditStart(revision: Int) {
+        editStartTimes[revision] = ContinuousClock.now
+        editStartTimes = editStartTimes.filter { $0.key > revision - latencyRevisionsKept }
+        editToRedMs = editToRedMs.filter { $0.key > revision - latencyRevisionsKept }
+    }
+
+    func noteFirstRedPlaced(_ redPlaced: Bool, revision: Int) {
+        guard redPlaced, editToRedMs[revision] == nil, let start = editStartTimes[revision] else { return }
+        editToRedMs[revision] = Self.milliseconds(since: start)
+    }
+
+    /// Numbers only, never text: one line per answered revision, the whole list rewritten like the indicator trace.
+    func recordLatency(_ result: AssistResult) {
+        let revision = Int(result.revision)
+        let record = LatencyRecord(
+            revision: revision, editToRedMs: editToRedMs[revision],
+            editToAIMs: editStartTimes[revision].map { Self.milliseconds(since: $0) }, providerMs: Int(result.providerMs),
+            sentencesSent: Int(result.sentencesSent), sentencesReused: 0)
+        latencyTrace = Array((latencyTrace + [record.line]).suffix(latencyLinesKept))
+        try? (latencyTrace.joined(separator: "\n") + "\n").write(
+            to: counters.fileURL.deletingLastPathComponent().appendingPathComponent("latency-trace.txt"), atomically: true, encoding: .utf8)
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let elapsed = ContinuousClock.now - start
+        return Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
     }
 }

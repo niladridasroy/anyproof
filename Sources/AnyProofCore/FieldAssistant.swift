@@ -66,6 +66,9 @@ final class FieldAssistant {
     var countedImprovements: Set<String> = []
     var lastDrawRecord: String?
     var indicatorTrace: [String] = []
+    var latencyTrace: [String] = []
+    var editStartTimes: [Int: ContinuousClock.Instant] = [:]
+    var editToRedMs: [Int: Int] = [:]
     /// The last Accept's result code (an identifier, never text), shown in the menu so a refused Accept is visible.
     var lastAcceptOutcome: String?
     /// The revision whose grammar fixes may show: once the AI has answered for it, or after `grammarWaitSeconds`.
@@ -282,6 +285,7 @@ final class FieldAssistant {
         }
         observeWatches(fresh.text, element: fresh.identity.element, byAssistant: replacing)
         current = fresh
+        stampEditStart(revision: fresh.revision)
         redraw()
         analysed = analysed.filter { $0.key > fresh.revision - analysedSnapshotsKept }
         analysed[fresh.revision] = fresh
@@ -327,6 +331,7 @@ final class FieldAssistant {
         // Any answer, rewrite or not, releases this revision's grammar fixes.
         grammarReleasedRevision = Int(result.revision)
         redAnsweredRevision = Int(result.revision)
+        recordLatency(result)
         if case .providerFailed(.CredentialUnavailable) = result.outcome, provider.map({ $0.providerId() != "apple-fm" }) == true { keyRejected = true }
         if case .completed = result.outcome,
            let diagnostics = eligible(CheckResult(revision: result.revision, diagnostics: result.diagnostics, rejectedSpans: 0, rejectedEdits: 0)) {
@@ -391,6 +396,7 @@ final class FieldAssistant {
         recordDraw(current, shown: aiSuggestions + grammar + blue, placed: placed, gate: gateRejection)
         guard !placed.flatMap(\.rects).isEmpty, gateRejection == nil else { return hideAll() }
         placedSuggestions = placed
+        noteFirstRedPlaced(placed.contains { !$0.suggestion.isImprovement }, revision: current.revision)
         // The card sits above the text; underlines of the next line must not show through it.
         func uncovered(_ rects: [CGRect]) -> [CGRect] {
             card.isShowing ? rects.filter { !OverlayController.toCocoa($0).intersects(card.frame) } : rects
