@@ -12,7 +12,7 @@ struct SetupTourStep: View {
         ("Accept a suggestion",
          "Point at an underline, or click into it, to see the suggestion. Click the new text to accept it, the bin to dismiss it, or \u{22EF} for more, such as Add to dictionary."),
         ("Everything in one list",
-         "Click the tick to list every suggestion in the field. Resolve all accepts all the red fixes; blue ones are taken one at a time. You can switch the tone here too."),
+         "Click the tick to list every suggestion in the field. Resolve all accepts every red fix and blue rewrite at once. You can switch the tone here too."),
         ("The menu bar",
          "The AnyProof icon in the menu bar switches the tone and the model, pauses AnyProof, opens your dictionary and runs this setup again."),
     ]
