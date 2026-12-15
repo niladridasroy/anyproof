@@ -64,12 +64,19 @@ extension FieldAssistant {
     }
 
     /// The tick's list: red fixes then blue improvements, each in text order; a click accepts one, and Resolve all and
-    /// Dismiss all act on red only, so blue is always taken one at a time.
+    /// Dismiss all act on both.
     func openList() {
         let suggestions = placedSuggestions.map(\.suggestion)
             .sorted { ($0.isImprovement ? 1 : 0, $0.range.location) < ($1.isImprovement ? 1 : 0, $1.range.location) }
         guard !suggestions.isEmpty else { return }
         let red = suggestions.filter { !$0.isImprovement }
+        // Where a rewrite touches the same words as a fix, Resolve all keeps the fix: it corrects a mistake.
+        let resolvable = red + suggestions.filter { rewrite in
+            rewrite.isImprovement && !red.contains { fix in
+                fix.range.location < rewrite.range.location + rewrite.range.length
+                    && rewrite.range.location < fix.range.location + fix.range.length
+            }
+        }
         let toneNames = tones.tones.map(\.name)
         card.hide()
         cardSuggestion = nil
@@ -79,16 +86,16 @@ extension FieldAssistant {
                                        isImprovement: suggestion.isImprovement)
         }, above: indicator.frame, tones: toneNames, selectedTone: toneInUse?.name, onTone: { [weak self] name in
             self?.applyTone(name)
-        }, resolvableCount: red.count, onPick: { [weak self] index, choice in
+        }, resolvableCount: resolvable.count, onPick: { [weak self] index, choice in
             Task { @MainActor in
                 await self?.choose(choice, for: suggestions[index])
                 // A dismiss keeps the list open on what is left; choose() closes it when nothing remains.
                 if choice != .accept, self?.placedSuggestions.isEmpty == false { self?.openList() }
             }
         }, onResolveAll: { [weak self] in
-            Task { @MainActor in await self?.resolveAll(red) }
+            Task { @MainActor in await self?.resolveAll(resolvable) }
         }, onDismissAll: { [weak self] in
-            self?.dismissAll(red)
+            self?.dismissAll(suggestions)
         })
     }
 
