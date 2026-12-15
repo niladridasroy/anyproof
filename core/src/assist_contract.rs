@@ -124,6 +124,13 @@ pub enum AssistOutcome {
     ProviderFailed { error: ProviderError },
 }
 
+/// A sentence of the result's text that has an answer, shown or clean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct AnsweredSpan {
+    pub utf16_start: u32,
+    pub utf16_end: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct AssistResult {
     pub revision: u64,
@@ -148,6 +155,11 @@ pub struct AssistResult {
     pub provider_ms: u32,
     /// True when the first answer failed structure validation and this result is from the one repair attempt.
     pub repair_attempted: bool,
+    pub answered: Vec<AnsweredSpan>,
+    /// Sentences still waiting for an answer.
+    pub waiting_sentences: u32,
+    /// Sentences answered from the cache rather than this result's request.
+    pub sentences_reused: u32,
 }
 
 /// Instructions shared by every provider so results are comparable across providers.

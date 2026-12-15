@@ -1097,7 +1097,7 @@ public protocol AssistSessionProtocol: AnyObject, Sendable {
     func shutdown() 
     
     /**
-     * Records `revision` as current, cancels any request for an older revision, and queues the snapshot.
+     * Records `revision` as current, delivers what is already answered for it, and sends what is new.
      */
     func submit(text: String, revision: UInt64) throws 
     
@@ -1196,7 +1196,7 @@ open func shutdown()  {try! rustCall() {
 }
     
     /**
-     * Records `revision` as current, cancels any request for an older revision, and queues the snapshot.
+     * Records `revision` as current, delivers what is already answered for it, and sends what is new.
      */
 open func submit(text: String, revision: UInt64)throws   {try rustCallWithError(FfiConverterTypeSessionError_lift) {
         uniffiCallStatus in
@@ -2012,6 +2012,63 @@ public func FfiConverterTypeResultListener_lift(_ handle: UInt64) throws -> Resu
 
 
 
+/**
+ * A sentence of the result's text that has an answer, shown or clean.
+ */
+public struct AnsweredSpan: Equatable, Hashable {
+    public var utf16Start: UInt32
+    public var utf16End: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(utf16Start: UInt32, utf16End: UInt32) {
+        self.utf16Start = utf16Start
+        self.utf16End = utf16End
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AnsweredSpan: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAnsweredSpan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AnsweredSpan {
+        return
+            try AnsweredSpan(
+                utf16Start: FfiConverterUInt32.read(from: &buf), 
+                utf16End: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AnsweredSpan, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.utf16Start, into: &buf)
+        FfiConverterUInt32.write(value.utf16End, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAnsweredSpan_lift(_ buf: RustBuffer) throws -> AnsweredSpan {
+    return try FfiConverterTypeAnsweredSpan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAnsweredSpan_lower(_ value: AnsweredSpan) -> RustBuffer {
+    return FfiConverterTypeAnsweredSpan.lower(value)
+}
+
+
 public struct AssistBudget: Equatable, Hashable {
     public var dailyRequestCap: UInt32
     public var maxInputChars: UInt32
@@ -2078,12 +2135,14 @@ public struct AssistConfig: Equatable, Hashable {
     public var fieldId: String
     public var task: AssistTask
     public var timeoutMs: UInt32
+    /**
+     * Messaging composers only: idle time before the unfinished last sentence counts as complete.
+     */
     public var debounceMs: UInt32
-    public var resendPolicy: ResendPolicy
     public var budget: AssistBudget
     /**
-     * Messaging composers: a request fires only after `debounce_ms` of idle (no edit, and the host resubmits on
-     * a selection change), so the unfinished last fragment counts as complete and the whole message is sent.
+     * Messaging composers: after `debounce_ms` with no edit (the host resubmits on a selection change), the
+     * unfinished last fragment counts as complete, so a message without end punctuation is still checked.
      */
     public var completeOnIdle: Bool
     /**
@@ -2095,13 +2154,20 @@ public struct AssistConfig: Equatable, Hashable {
      * The writer's English, named in every request's instructions; None leaves the instructions unchanged.
      */
     public var englishVariant: EnglishVariant?
+    /**
+     * How long a sentence whose request failed waits before it is sent again.
+     */
+    public var retryAfterMs: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(fieldId: String, task: AssistTask, timeoutMs: UInt32, debounceMs: UInt32, resendPolicy: ResendPolicy, budget: AssistBudget, 
+    public init(fieldId: String, task: AssistTask, timeoutMs: UInt32, 
         /**
-         * Messaging composers: a request fires only after `debounce_ms` of idle (no edit, and the host resubmits on
-         * a selection change), so the unfinished last fragment counts as complete and the whole message is sent.
+         * Messaging composers only: idle time before the unfinished last sentence counts as complete.
+         */debounceMs: UInt32, budget: AssistBudget, 
+        /**
+         * Messaging composers: after `debounce_ms` with no edit (the host resubmits on a selection change), the
+         * unfinished last fragment counts as complete, so a message without end punctuation is still checked.
          */completeOnIdle: Bool, 
         /**
          * Fields under the Technical Writing profile: automatic AI rewriting is off, nothing is sent to the
@@ -2109,16 +2175,19 @@ public struct AssistConfig: Equatable, Hashable {
          */technicalProfile: Bool, 
         /**
          * The writer's English, named in every request's instructions; None leaves the instructions unchanged.
-         */englishVariant: EnglishVariant? = nil) {
+         */englishVariant: EnglishVariant? = nil, 
+        /**
+         * How long a sentence whose request failed waits before it is sent again.
+         */retryAfterMs: UInt32 = UInt32(10000)) {
         self.fieldId = fieldId
         self.task = task
         self.timeoutMs = timeoutMs
         self.debounceMs = debounceMs
-        self.resendPolicy = resendPolicy
         self.budget = budget
         self.completeOnIdle = completeOnIdle
         self.technicalProfile = technicalProfile
         self.englishVariant = englishVariant
+        self.retryAfterMs = retryAfterMs
     }
 
     
@@ -2141,11 +2210,11 @@ public struct FfiConverterTypeAssistConfig: FfiConverterRustBuffer {
                 task: FfiConverterTypeAssistTask.read(from: &buf), 
                 timeoutMs: FfiConverterUInt32.read(from: &buf), 
                 debounceMs: FfiConverterUInt32.read(from: &buf), 
-                resendPolicy: FfiConverterTypeResendPolicy.read(from: &buf), 
                 budget: FfiConverterTypeAssistBudget.read(from: &buf), 
                 completeOnIdle: FfiConverterBool.read(from: &buf), 
                 technicalProfile: FfiConverterBool.read(from: &buf), 
-                englishVariant: FfiConverterOptionTypeEnglishVariant.read(from: &buf)
+                englishVariant: FfiConverterOptionTypeEnglishVariant.read(from: &buf), 
+                retryAfterMs: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -2154,11 +2223,11 @@ public struct FfiConverterTypeAssistConfig: FfiConverterRustBuffer {
         FfiConverterTypeAssistTask.write(value.task, into: &buf)
         FfiConverterUInt32.write(value.timeoutMs, into: &buf)
         FfiConverterUInt32.write(value.debounceMs, into: &buf)
-        FfiConverterTypeResendPolicy.write(value.resendPolicy, into: &buf)
         FfiConverterTypeAssistBudget.write(value.budget, into: &buf)
         FfiConverterBool.write(value.completeOnIdle, into: &buf)
         FfiConverterBool.write(value.technicalProfile, into: &buf)
         FfiConverterOptionTypeEnglishVariant.write(value.englishVariant, into: &buf)
+        FfiConverterUInt32.write(value.retryAfterMs, into: &buf)
     }
 }
 
@@ -2569,6 +2638,15 @@ public struct AssistResult: Equatable, Hashable {
      * True when the first answer failed structure validation and this result is from the one repair attempt.
      */
     public var repairAttempted: Bool
+    public var answered: [AnsweredSpan]
+    /**
+     * Sentences still waiting for an answer.
+     */
+    public var waitingSentences: UInt32
+    /**
+     * Sentences answered from the cache rather than this result's request.
+     */
+    public var sentencesReused: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2581,7 +2659,13 @@ public struct AssistResult: Equatable, Hashable {
          */rejectedName: UInt32, rejectedHedge: UInt32, rejectedDialect: UInt32, rejectedNeighbour: UInt32, skippedOverInputCap: UInt32, inputTokens: UInt32, outputTokens: UInt32, tokensEstimated: Bool, providerMs: UInt32, 
         /**
          * True when the first answer failed structure validation and this result is from the one repair attempt.
-         */repairAttempted: Bool) {
+         */repairAttempted: Bool, answered: [AnsweredSpan], 
+        /**
+         * Sentences still waiting for an answer.
+         */waitingSentences: UInt32, 
+        /**
+         * Sentences answered from the cache rather than this result's request.
+         */sentencesReused: UInt32) {
         self.revision = revision
         self.correlation = correlation
         self.source = source
@@ -2601,6 +2685,9 @@ public struct AssistResult: Equatable, Hashable {
         self.tokensEstimated = tokensEstimated
         self.providerMs = providerMs
         self.repairAttempted = repairAttempted
+        self.answered = answered
+        self.waitingSentences = waitingSentences
+        self.sentencesReused = sentencesReused
     }
 
     
@@ -2637,7 +2724,10 @@ public struct FfiConverterTypeAssistResult: FfiConverterRustBuffer {
                 outputTokens: FfiConverterUInt32.read(from: &buf), 
                 tokensEstimated: FfiConverterBool.read(from: &buf), 
                 providerMs: FfiConverterUInt32.read(from: &buf), 
-                repairAttempted: FfiConverterBool.read(from: &buf)
+                repairAttempted: FfiConverterBool.read(from: &buf), 
+                answered: FfiConverterSequenceTypeAnsweredSpan.read(from: &buf), 
+                waitingSentences: FfiConverterUInt32.read(from: &buf), 
+                sentencesReused: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -2661,6 +2751,9 @@ public struct FfiConverterTypeAssistResult: FfiConverterRustBuffer {
         FfiConverterBool.write(value.tokensEstimated, into: &buf)
         FfiConverterUInt32.write(value.providerMs, into: &buf)
         FfiConverterBool.write(value.repairAttempted, into: &buf)
+        FfiConverterSequenceTypeAnsweredSpan.write(value.answered, into: &buf)
+        FfiConverterUInt32.write(value.waitingSentences, into: &buf)
+        FfiConverterUInt32.write(value.sentencesReused, into: &buf)
     }
 }
 
@@ -3821,76 +3914,6 @@ public func FfiConverterTypeProviderError_lift(_ buf: RustBuffer) throws -> Prov
 }
 
 
-/**
- * What to send after an edit. StrictDrop sends only sentences never sent before in this field (so suggestions
- * on unchanged sentences are lost with the stale result); ReRequestUnchanged resends every complete sentence.
- */
-
-public enum ResendPolicy: Equatable, Hashable {
-    
-    case strictDrop
-    case reRequestUnchanged
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension ResendPolicy: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeResendPolicy: FfiConverterRustBuffer {
-    typealias SwiftType = ResendPolicy
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ResendPolicy {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .strictDrop
-        
-        case 2: return .reRequestUnchanged
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: ResendPolicy, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .strictDrop:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .reRequestUnchanged:
-            writeInt(&buf, Int32(2))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeResendPolicy_lift(_ buf: RustBuffer) throws -> ResendPolicy {
-    return try FfiConverterTypeResendPolicy.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeResendPolicy_lower(_ value: ResendPolicy) -> RustBuffer {
-    return FfiConverterTypeResendPolicy.lower(value)
-}
-
-
-
 public 
 enum SessionError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -4153,6 +4176,31 @@ fileprivate struct FfiConverterSequenceUInt64: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterUInt64.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAnsweredSpan: FfiConverterRustBuffer {
+    typealias SwiftType = [AnsweredSpan]
+
+    public static func write(_ value: [AnsweredSpan], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAnsweredSpan.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AnsweredSpan] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AnsweredSpan]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAnsweredSpan.read(from: &buf))
         }
         return seq
     }
@@ -4515,7 +4563,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_wa_core_checksum_method_assistsession_shutdown() != 46072) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_wa_core_checksum_method_assistsession_submit() != 61026) {
+    if (uniffi_wa_core_checksum_method_assistsession_submit() != 51862) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wa_core_checksum_method_proofreadsession_counts() != 27466) {

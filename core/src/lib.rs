@@ -3,6 +3,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod assist_batch_run;
 pub mod assist_budget;
 pub mod assist_contract;
 pub mod assist_credentials;

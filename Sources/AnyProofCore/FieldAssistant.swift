@@ -196,7 +196,7 @@ final class FieldAssistant {
         guard let element, let bundleID, let provider else { return submit() }
         let messaging = KeySynth.messagingBundles.contains(bundleID)
         let config = AssistConfig(fieldId: "field", task: .sentenceSuggest, timeoutMs: 30_000,
-                                  debounceMs: messaging ? messagingIdleMs : typingDebounceMs, resendPolicy: .reRequestUnchanged,
+                                  debounceMs: messaging ? messagingIdleMs : typingDebounceMs,
                                   // shortcut: fixed daily caps, upgrade to a setting if people reach them.
                                   budget: AssistBudget(dailyRequestCap: 2_000, maxInputChars: 2_000, maxOutputTokens: 512, dailyTokenBudget: 2_000_000),
                                   completeOnIdle: messaging, technicalProfile: settings.isTechnical(element),
