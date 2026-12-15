@@ -80,6 +80,7 @@ extension FieldAssistant {
         let toneNames = tones.tones.map(\.name)
         card.hide()
         cardSuggestion = nil
+        listedGrammarFixes = suggestions.filter { !$0.isAI }.map(\.diagnostic)
         list.show(items: suggestions.map { suggestion in
             let shown = shownText(for: suggestion)
             return SuggestionList.Item(detail: shown.detail, text: shown.text, choices: choices(for: suggestion),

@@ -55,6 +55,8 @@ final class FieldAssistant {
     var keyRejected = false
     var dismissed: Set<String> = []
     var cardSuggestion: ShownSuggestion?
+    /// The grammar fixes in the open list, which AI rewrites must not replace while it is read.
+    var listedGrammarFixes: [Diagnostic] = []
     var cardAnchor: CGRect?
     /// Each drawn suggestion's line rects (Quartz), refreshed on every redraw, for hover hit-testing.
     var placedSuggestions: [(suggestion: ShownSuggestion, rects: [CGRect])] = []
@@ -356,9 +358,10 @@ final class FieldAssistant {
         defer { updateIndicator() }
         placedSuggestions = []
         guard let current, !(grammarSuggestions.isEmpty && aiSuggestions.isEmpty && improvementSuggestions.isEmpty) else { return overlay.hide() }
-        // A sentence the AI rewrites shows only the rewrite, except while a grammar fix is open on the card.
+        // A sentence the AI rewrites shows only the rewrite, except while a grammar fix is open on the card or list.
         let openGrammarFix = card.isShowing ? cardSuggestion.flatMap { $0.isAI ? nil : $0.diagnostic } : nil
-        let heldAI = OpenCardHold.ai(aiSuggestions.map(\.diagnostic), heldFor: openGrammarFix)
+        let heldFor = [openGrammarFix].compactMap { $0 } + (list.isShowing ? listedGrammarFixes : [])
+        let heldAI = OpenCardHold.ai(aiSuggestions.map(\.diagnostic), heldFor: heldFor)
         let ai = aiSuggestions.filter { heldAI.contains($0.diagnostic) }
         let grammar = grammarSuggestions.filter { fix in
             !ai.contains { $0.range.location < fix.range.location + fix.range.length && fix.range.location < $0.range.location + $0.range.length }
