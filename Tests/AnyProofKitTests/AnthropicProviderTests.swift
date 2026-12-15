@@ -123,6 +123,17 @@ final class AnthropicProviderTests: XCTestCase {
         XCTAssertEqual(response.items[1].rewrite, "They're here.")
     }
 
+    func testContextSentencesGetNoItem() throws {
+        try credentials.store("sk-test-1", providerId: AnthropicProvider.providerName)
+        AnthropicStubProtocol.responseBody = Self.reply(
+            text: #"{"suggestions":[{"sentence":0,"rewrite":"They're here.","category":"fluency"}]}"#)
+        var checked = request(sentences: ["Their here."])
+        checked.sentences.insert(AssistSentence(sentenceId: 0, text: "Hi all.", isContext: true), at: 0)
+        let response = try provider().generate(request: checked)
+        XCTAssertEqual(response.items.map(\.sentenceId), [0])
+        XCTAssertEqual(response.items[0].rewrite, "They're here.")
+    }
+
     func testUnauthorizedMapsToCredentialUnavailable() throws {
         try credentials.store("sk-test-1", providerId: AnthropicProvider.providerName)
         AnthropicStubProtocol.status = 401

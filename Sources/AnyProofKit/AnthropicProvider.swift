@@ -68,7 +68,7 @@ public final class AnthropicProvider: AssistProvider, @unchecked Sendable {
         case 401, 403: throw ProviderError.CredentialUnavailable
         default: throw ProviderError.Unavailable
         }
-        return try parse(data, sentenceCount: request.sentences.count)
+        return try parse(data, sentenceCount: request.sentences.filter { !$0.isContext }.count)
     }
 
     public func cancel(requestId: UInt64) {

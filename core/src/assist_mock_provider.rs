@@ -63,6 +63,7 @@ impl AssistProvider for DeterministicMockProvider {
         let mut items: Vec<AssistItem> = request
             .sentences
             .iter()
+            .filter(|sentence| !sentence.is_context)
             .map(|sentence| AssistItem {
                 sentence_id: sentence.sentence_id,
                 rewrite: Self::rewrite_for(&sentence.text),
