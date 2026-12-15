@@ -28,8 +28,11 @@ pub struct AssistCorrelation {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AssistSentence {
+    /// Ignored for a context sentence.
     pub sentence_id: u32,
     pub text: String,
+    #[uniffi(default = false)]
+    pub is_context: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -153,7 +156,7 @@ pub fn assist_instructions(task: AssistTask) -> String {
     match task {
         AssistTask::SentenceSuggest => concat!(
             "You find and fix mistakes in English sentences. ",
-            "The numbered sentences are the writer's whole message, in order: read all of them before judging any one, and use the surrounding sentences to decide what an unclear word or abbreviation means. ",
+            "The lines are the writer's whole message, in order: read all of them before judging any one, and use the surrounding lines to decide what an unclear word or abbreviation means. Lines marked [context] are only there to help you understand: never return a result for them. ",
             "A mistake is a wrong or missing word, a wrong word form, broken grammar, wrong agreement or tense, or meaning that is unclear or contradicts itself. ",
             "Check each sentence for: pronoun case (as the subject of a verb use I, he, she, we, they and put I last, as in \"She and I left\"; after a preposition such as between, to, for or with, or as an object, use me, him, her, us, them, as in \"between you and me\"), subject-verb agreement, verb tenses and irregular verbs, plurals, and confused words such as their/they're/there, your/you're, its/it's and whose/who's. ",
             "For each numbered sentence return its id, a rewrite only if the sentence has a mistake, otherwise an empty rewrite, and one category: word_choice for a wrong word, fluency for grammar, agreement, tense or a missing word, clarity for unclear meaning. ",
@@ -187,8 +190,12 @@ pub fn repair_instructions(task: AssistTask, violation: Option<StructureViolatio
 
 pub const CATEGORIES: [&str; 5] = ["clarity", "tone", "conciseness", "word_choice", "fluency"];
 
-/// The user message every provider sends: one numbered sentence per line.
+/// The user message every provider sends: one line per sentence, numbered or marked as context.
 #[uniffi::export]
 pub fn assist_prompt(sentences: Vec<AssistSentence>) -> String {
-    sentences.iter().map(|sentence| format!("[{}] {}", sentence.sentence_id, sentence.text)).collect::<Vec<_>>().join("\n")
+    sentences
+        .iter()
+        .map(|sentence| if sentence.is_context { format!("[context] {}", sentence.text) } else { format!("[{}] {}", sentence.sentence_id, sentence.text) })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

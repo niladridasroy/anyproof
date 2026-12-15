@@ -2681,14 +2681,22 @@ public func FfiConverterTypeAssistResult_lift(_ buf: RustBuffer) throws -> Assis
 
 
 public struct AssistSentence: Equatable, Hashable {
+    /**
+     * Ignored for a context sentence.
+     */
     public var sentenceId: UInt32
     public var text: String
+    public var isContext: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(sentenceId: UInt32, text: String) {
+    public init(
+        /**
+         * Ignored for a context sentence.
+         */sentenceId: UInt32, text: String, isContext: Bool = false) {
         self.sentenceId = sentenceId
         self.text = text
+        self.isContext = isContext
     }
 
     
@@ -2708,13 +2716,15 @@ public struct FfiConverterTypeAssistSentence: FfiConverterRustBuffer {
         return
             try AssistSentence(
                 sentenceId: FfiConverterUInt32.read(from: &buf), 
-                text: FfiConverterString.read(from: &buf)
+                text: FfiConverterString.read(from: &buf), 
+                isContext: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: AssistSentence, into buf: inout [UInt8]) {
         FfiConverterUInt32.write(value.sentenceId, into: &buf)
         FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.isContext, into: &buf)
     }
 }
 
@@ -4334,7 +4344,7 @@ public func assistInstructions(task: AssistTask) -> String  {
 })
 }
 /**
- * The user message every provider sends: one numbered sentence per line.
+ * The user message every provider sends: one line per sentence, numbered or marked as context.
  */
 public func assistPrompt(sentences: [AssistSentence]) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -4451,7 +4461,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_wa_core_checksum_func_assist_instructions() != 10696) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_wa_core_checksum_func_assist_prompt() != 43925) {
+    if (uniffi_wa_core_checksum_func_assist_prompt() != 18809) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wa_core_checksum_func_settled_rewrite_is_faithful() != 36478) {

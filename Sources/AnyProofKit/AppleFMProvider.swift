@@ -45,8 +45,9 @@ public final class AppleFMProvider: AssistProvider, @unchecked Sendable {
         let prompt = assistPrompt(sentences: request.sentences)
         let options = GenerationOptions(temperature: 0, maximumResponseTokens: Int(request.maxOutputTokens))
         let instructions = Tone.instructions(request.instructions, tonePrompt: instruction)
+        let checkedCount = request.sentences.filter { !$0.isContext }.count
         let schema: GenerationSchema
-        do { schema = try Self.schema(sentenceCount: request.sentences.count) } catch { throw ProviderError.SchemaViolation }
+        do { schema = try Self.schema(sentenceCount: checkedCount) } catch { throw ProviderError.SchemaViolation }
         let task = Task {
             let session = LanguageModelSession(instructions: instructions)
             return try await session.respond(to: prompt, schema: schema, options: options).content
@@ -65,7 +66,7 @@ public final class AppleFMProvider: AssistProvider, @unchecked Sendable {
         lock.withLock { running[requestId] = nil }
         switch outcome.value {
         case .success(let content):
-            return AssistResponse(model: "system-default", items: try Self.items(content, sentenceCount: request.sentences.count),
+            return AssistResponse(model: "system-default", items: try Self.items(content, sentenceCount: checkedCount),
                                   inputTokens: nil, outputTokens: nil)
         case .failure(let error):
             throw providerError(error)

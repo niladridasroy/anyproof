@@ -321,7 +321,7 @@ impl Shared {
         let sentences: Vec<AssistSentence> = sent
             .iter()
             .enumerate()
-            .map(|(index, sentence)| AssistSentence { sentence_id: index as u32, text: sentence.text.clone() })
+            .map(|(index, sentence)| AssistSentence { sentence_id: index as u32, text: sentence.text.clone(), is_context: false })
             .collect();
         let sent_chars: usize = sent.iter().map(|sentence| sentence.text.chars().count()).sum();
         let mut attempt_instructions = instructions;
@@ -427,7 +427,7 @@ impl Shared {
                     .sum();
                 result.tokens_estimated = response.input_tokens.is_none() || response.output_tokens.is_none();
                 result.output_tokens = response.output_tokens.unwrap_or_else(|| estimate_tokens(output_chars));
-                match map_suggestions(snapshot, sent, &response.items, max_output_tokens, GuardSet::ALL) {
+                match map_suggestions(snapshot, sent, &(0..sent.len()).collect::<Vec<_>>(), &response.items, max_output_tokens, GuardSet::ALL) {
                     Ok(mapped) => {
                         result.diagnostics = mapped.diagnostics;
                         result.rejected_no_op = mapped.rejected_no_op;
