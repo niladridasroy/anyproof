@@ -9,7 +9,7 @@ extension FieldAssistant {
             + result.rejectedProtectedToken
         if let bundleID { counters.add(.guardRejected, bundleID: bundleID, count: Int(guarded), improve: true) }
         guard Int(result.revision) == current?.revision else { return }
-        improveAnsweredRevision = Int(result.revision)
+        blueWaiting = Int(result.waitingSentences)
         if case .completed = result.outcome,
            let diagnostics = eligible(CheckResult(revision: result.revision, diagnostics: result.diagnostics, rejectedSpans: 0, rejectedEdits: 0)) {
             improvementSuggestions = settledRewrites(sentenceCased(dictionary.keepingDictionaryWords(TokenLikeWordFilter.withoutTokens(withoutAccepted(diagnostics)))), improve: true)
