@@ -162,8 +162,15 @@ extension FieldAssistant {
         editToRedMs = editToRedMs.filter { $0.key > revision - latencyRevisionsKept }
     }
 
+    func redrawForFreshResult() {
+        redrawingForFreshResult = true
+        redraw()
+        redrawingForFreshResult = false
+    }
+
+    /// Only a redraw caused by a result for this revision counts, so suggestions carried over from the previous text do not read as instant.
     func noteFirstRedPlaced(_ redPlaced: Bool, revision: Int) {
-        guard redPlaced, editToRedMs[revision] == nil, let start = editStartTimes[revision] else { return }
+        guard redrawingForFreshResult, redPlaced, editToRedMs[revision] == nil, let start = editStartTimes[revision] else { return }
         editToRedMs[revision] = Self.milliseconds(since: start)
     }
 

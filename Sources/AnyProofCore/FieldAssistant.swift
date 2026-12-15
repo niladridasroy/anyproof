@@ -69,6 +69,7 @@ final class FieldAssistant {
     var latencyTrace: [String] = []
     var editStartTimes: [Int: ContinuousClock.Instant] = [:]
     var editToRedMs: [Int: Int] = [:]
+    var redrawingForFreshResult = false
     /// The last Accept's result code (an identifier, never text), shown in the menu so a refused Accept is visible.
     var lastAcceptOutcome: String?
     /// The revision whose grammar fixes may show: once the AI has answered for it, or after `grammarWaitSeconds`.
@@ -320,7 +321,7 @@ final class FieldAssistant {
             shown.dictionaryWord = inside.count == 1 ? inside.first : nil
             return shown
         }.filter { !dismissed.contains($0.dismissKey) }
-        redraw()
+        redrawForFreshResult()
     }
 
     private func receiveAI(_ result: AssistResult) {
@@ -337,7 +338,7 @@ final class FieldAssistant {
            let diagnostics = eligible(CheckResult(revision: result.revision, diagnostics: result.diagnostics, rejectedSpans: 0, rejectedEdits: 0)) {
             aiSuggestions = settledRewrites(sentenceCased(dictionary.keepingDictionaryWords(TokenLikeWordFilter.withoutTokens(withoutAccepted(diagnostics)))), improve: false).map { ShownSuggestion(diagnostic: $0, isAI: true) }.filter { !dismissed.contains($0.dismissKey) }
         }
-        redraw()
+        redrawForFreshResult()
     }
 
     /// Gate and unresolved-range filter for a result on the current revision; nil when it may not be shown.
