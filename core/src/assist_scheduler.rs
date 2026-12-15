@@ -2,7 +2,7 @@
 //! context, an in-flight cap, cancellation and failure backoff. Pure: the session owns threads and the provider.
 
 use crate::diagnostic::{Diagnostic, TextEdit};
-use crate::sentence_segmenter::{segment_sentences, Sentence};
+use crate::sentence_segmenter::{ends_with_terminator, segment_sentences, Sentence};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,8 @@ pub struct SentenceScheduler {
     in_flight: HashMap<u64, Vec<String>>,
     queued: VecDeque<Batch>,
     idle: bool,
+    // Memory only: the last text seen, to find where the writer is editing.
+    previous_text: String,
 }
 
 impl SentenceScheduler {
@@ -65,11 +67,14 @@ impl SentenceScheduler {
             in_flight: HashMap::new(),
             queued: VecDeque::new(),
             idle: false,
+            previous_text: String::new(),
         }
     }
 
     pub fn on_text(&mut self, text: &str, idle: bool, now: Instant) -> Decision {
         self.idle = idle;
+        let edit_end = edit_end(&self.previous_text, text);
+        self.previous_text = text.to_string();
         let sentences = segment_sentences(text);
         let present: HashSet<&str> = sentences.iter().map(|sentence| sentence.text.as_str()).collect();
         let mut decision = Decision::default();
@@ -101,6 +106,7 @@ impl SentenceScheduler {
                 !self.answers.contains_key(text)
                     && !pending.contains(text)
                     && !self.failed_at.get(text).is_some_and(|failed| now < *failed + self.config.retry_after)
+                    && (idle || !being_edited(&sentences[index], edit_end))
                     && chosen.insert(text)
             })
             .collect();
@@ -219,6 +225,22 @@ impl SentenceScheduler {
         }
         released
     }
+}
+
+/// UTF-16 offset in `text` where the region that differs from `previous` ends.
+fn edit_end(previous: &str, text: &str) -> u32 {
+    let previous: Vec<u16> = previous.encode_utf16().collect();
+    let current: Vec<u16> = text.encode_utf16().collect();
+    let prefix = previous.iter().zip(&current).take_while(|(old, new)| old == new).count();
+    let room = previous.len().min(current.len()) - prefix;
+    let suffix = previous.iter().rev().zip(current.iter().rev()).take(room).take_while(|(old, new)| old == new).count();
+    (current.len() - suffix) as u32
+}
+
+// Each keystroke inside a sentence makes new uncached text, so it waits for a pause; typing its terminator finishes it.
+fn being_edited(sentence: &Sentence, edit_end: u32) -> bool {
+    sentence.utf16_start < edit_end
+        && (edit_end < sentence.utf16_end || (edit_end == sentence.utf16_end && !ends_with_terminator(&sentence.text)))
 }
 
 fn checked_texts(batch: &Batch) -> impl Iterator<Item = &str> {
@@ -391,6 +413,55 @@ mod tests {
         assert_eq!(scheduler.compose(text).waiting, 0);
         assert_eq!(scheduler.on_text(text, false, now + 10 * SECOND).send.len(), 1);
         assert_eq!(scheduler.compose(text).waiting, 1);
+    }
+
+    fn answer_all_clean(scheduler: &mut SentenceScheduler, text: &str, now: Instant) {
+        for batch in scheduler.on_text(text, true, now).send {
+            let answers = checked(&batch).into_iter().map(|text| (text.to_string(), SentenceAnswer::Clean)).collect();
+            scheduler.on_answer(batch.request_id, answers);
+        }
+    }
+
+    #[test]
+    fn editing_a_middle_sentence_sends_nothing_until_idle() {
+        let now = Instant::now();
+        let mut scheduler = scheduler(config(1_000, false));
+        answer_all_clean(&mut scheduler, "Start here. We was happy. End here.", now);
+        for edited in ["Start here. We was v happy. End here.", "Start here. We was ve happy. End here.", "Start here. We was very happy. End here."] {
+            assert!(scheduler.on_text(edited, false, now).send.is_empty(), "sent while typing: {edited}");
+        }
+        let decision = scheduler.on_text("Start here. We was very happy. End here.", true, now);
+        assert_eq!(checked(&decision.send[0]), ["We was very happy."]);
+    }
+
+    #[test]
+    fn typing_the_full_stop_sends_the_sentence_at_once() {
+        let now = Instant::now();
+        let mut scheduler = scheduler(config(1_000, false));
+        answer_all_clean(&mut scheduler, "Start here. End here.", now);
+        assert!(scheduler.on_text("Start here. We was happy End here.", false, now).send.is_empty());
+        let decision = scheduler.on_text("Start here. We was happy. End here.", false, now);
+        assert_eq!(checked(&decision.send[0]), ["We was happy."]);
+    }
+
+    #[test]
+    fn a_line_above_a_signature_waits_for_idle_while_edited() {
+        let now = Instant::now();
+        let mut scheduler = scheduler(config(1_000, false));
+        answer_all_clean(&mut scheduler, "Thanks\nBest, N", now);
+        assert!(scheduler.on_text("Thanks f\nBest, N", false, now).send.is_empty());
+        assert!(scheduler.on_text("Thanks fo\nBest, N", false, now).send.is_empty());
+        let decision = scheduler.on_text("Thanks fo\nBest, N", true, now);
+        assert_eq!(checked(&decision.send[0]), ["Thanks fo"]);
+    }
+
+    #[test]
+    fn a_paste_of_whole_sentences_sends_them_at_once() {
+        let now = Instant::now();
+        let mut scheduler = scheduler(config(1_000, false));
+        answer_all_clean(&mut scheduler, "Start here.", now);
+        let decision = scheduler.on_text("One. Two. Thr Start here.", false, now);
+        assert_eq!(checked(&decision.send[0]), ["One.", "Two."]);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Automatic AI for one text field, separate from the grammar `ProofreadSession`. A `SentenceScheduler` decides
-//! what goes out: each finished sentence at once, only new or changed ones, with the rest of the text as context.
+//! what goes out: each finished sentence at once, one being edited after a pause, only new or changed ones, with
+//! the rest of the text as context.
 //! Every submit and every finished request delivers a result for the latest revision, composed from the answers
 //! so far, on one serialised delivery thread; a result whose revision is no longer current is dropped.
 
@@ -28,7 +29,8 @@ pub struct AssistConfig {
     pub field_id: String,
     pub task: AssistTask,
     pub timeout_ms: u32,
-    /// Messaging composers only: idle time before the unfinished last sentence counts as complete.
+    /// Idle time after the last edit before a sentence being edited is sent, and in messaging composers the
+    /// unfinished last sentence too.
     pub debounce_ms: u32,
     pub budget: AssistBudget,
     /// Messaging composers: after `debounce_ms` with no edit (the host resubmits on a selection change), the
@@ -142,7 +144,7 @@ impl AssistSession {
             provider,
             config,
         });
-        let idle_jobs = (shared.config.complete_on_idle && !shared.config.technical_profile).then(|| {
+        let idle_jobs = (!shared.config.technical_profile).then(|| {
             let (jobs, job_receiver) = channel::<u64>();
             let worker = Arc::clone(&shared);
             thread::spawn(move || worker.run_idle_timer(job_receiver));
@@ -300,6 +302,10 @@ impl Shared {
 
     fn apply_latest_text(&self, state: &mut State, idle: bool) -> Actions {
         let decision = state.scheduler.on_text(&state.latest_text, idle, Instant::now());
+        // Outside messaging a pause changes nothing shown unless it sends, so the host is not redrawn for nothing.
+        if idle && !self.config.complete_on_idle && decision.send.is_empty() {
+            return state.take(decision);
+        }
         let mut result = self.envelope(state.latest, 0, String::new(), AssistOutcome::Completed);
         Self::compose_latest(state, &mut result);
         result.skipped_over_input_cap = decision.skipped_over_input_cap;
@@ -310,7 +316,8 @@ impl Shared {
         state.take(decision)
     }
 
-    /// Messaging only: once a revision has stood for `debounce_ms`, its unfinished last sentence is eligible.
+    /// Once a revision has stood for `debounce_ms`, a sentence being edited is sent, and in messaging the unfinished
+    /// last sentence is eligible.
     fn run_idle_timer(self: &Arc<Self>, jobs: Receiver<u64>) {
         let idle = Duration::from_millis(u64::from(self.config.debounce_ms));
         while let Ok(mut revision) = jobs.recv() {

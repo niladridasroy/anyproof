@@ -435,6 +435,22 @@ fn send_clears_the_composer_and_the_pending_result_is_never_delivered() {
 }
 
 #[test]
+fn a_non_messaging_field_sends_an_edited_sentence_after_the_idle_delay() {
+    let document = AssistConfig { debounce_ms: 200, ..config(1_000, 200) };
+    let (session, inbox, _) = start(0, MockBehaviour::Normal, document);
+    session.submit("Start here. End here.".into(), 1).unwrap();
+    wait_for(&inbox, from_a_request);
+    let edited = Instant::now();
+    session.submit("Start herx. End here.".into(), 2).unwrap();
+    session.submit("Start herxy. End here.".into(), 3).unwrap();
+    thread::sleep(Duration::from_millis(80));
+    assert_eq!(session.counts().requests, 1, "nothing is sent while the sentence is edited");
+    assert!(wait_until(|| session.counts().requests == 2), "sent after the pause");
+    assert!(edited.elapsed() >= Duration::from_millis(200), "sent after {:?}", edited.elapsed());
+    assert_eq!(session.counts().requests, 2, "one request, for the last revision only");
+}
+
+#[test]
 fn a_technical_profile_field_never_reaches_the_provider() {
     let technical = AssistConfig { technical_profile: true, ..config(1_000, 200) };
     let (session, inbox, provider) = start(0, MockBehaviour::Normal, technical);
